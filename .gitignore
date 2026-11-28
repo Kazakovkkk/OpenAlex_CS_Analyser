@@ -26,7 +26,6 @@ dist/
 *_out.txt
 **/internal/adapters/s3/*.txt
 **/config/app.vps.toml
-*.txt
 
 # Python analysis local files
 !/py-analysis/requirements.txt
