@@ -1,0 +1,43 @@
+services:
+  clickhouse:
+    image: ${OPENALEX_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9.40.9}
+    pull_policy: never
+    environment:
+      CLICKHOUSE_DB: openalex
+      CLICKHOUSE_USER: local_admin
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - type: bind
+        source: ${OPENALEX_SCHEMA_PATH:-../schema.sql}
+        target: /docker-entrypoint-initdb.d/01-schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./config/.local-access.sql:/docker-entrypoint-initdb.d/02-local-access.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "SELECT count() FROM openalex.pipeline_state"']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  go-etl:
+    image: ${OPENALEX_GO_IMAGE:-openalex/go-etl:unconfigured}
+    pull_policy: never
+    entrypoint: ["etl"]
+    command: ["serve", "--config", "/app/config/app.toml", "--addr", ":8081"]
+    volumes:
+      - ./config/app.toml:/app/config/app.toml:ro
+    stop_grace_period: 75s
+
+  tui:
+    image: ${OPENALEX_PYTHON_IMAGE:-openalex/python-report:0.1.0}
+    pull_policy: never
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./config/app.toml:/app/config/app.toml:ro
+      - ./results:/app/results
+
+volumes:
+  clickhouse_data:

@@ -1,0 +1,40 @@
+[compose]
+# Запуск локальных контейнеров. Для внешнего ClickHouse отключите start_clickhouse.
+start_clickhouse = false
+start_go_etl = false
+
+[actions]
+download_data = true
+refresh_analysis = true
+offer_shutdown_on_exit = false
+
+[clickhouse]
+# Хост и порт нативного протокола. Для удалённого сервера с TLS задайте secure = true.
+host = "127.0.0.1"
+port = 19000
+database = "openalex"
+secure = false
+# Путь к своему сертификату CA. Пустое значение использует системное хранилище.
+ca_certs = ""
+# Тайм-ауты в секундах. Пустые значения используют 3 и 300 секунд.
+timeout_seconds = ""
+query_timeout_seconds = ""
+reader_user = "report_reader"
+# В *_password_env указываются имена переменных, содержащих пароли.
+reader_password_env = "CLICKHOUSE_REPORT_READER_PASSWORD"
+pipeline_writer_user = "pipeline_writer"
+python_pipeline_writer_password_env = "CLICKHOUSE_PYTHON_WRITER_PASSWORD"
+
+[go_etl]
+# Адрес HTTP-сервиса, доступный из TUI. Тайм-ауты в секундах, по умолчанию 3 и 1.
+base_url = "http://127.0.0.1:8080"
+timeout_seconds = ""
+poll_seconds = ""
+etl_writer_user = ""
+etl_writer_password_env = ""
+go_pipeline_writer_password_env = ""
+
+[kleinberg]
+# Пустые параметры используют s = 1.5 и gamma = 1.0.
+s = ""
+gamma = ""

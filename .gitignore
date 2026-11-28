@@ -26,3 +26,23 @@ dist/
 *_out.txt
 **/internal/adapters/s3/*.txt
 **/config/app.vps.toml
+*.txt
+
+# Python analysis local files
+!/py-analysis/requirements.txt
+/py-analysis/.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/py-analysis/awesome-design-md/
+/py-analysis/settings.json
+/py-analysis/report.html
+/py-analysis/config/app.toml
+/py-analysis/config/app.toml.old
+/py-analysis/config/.local-passwords.json
+/py-analysis/config/.local-access.sql
+/py-analysis/.launch-*/
+/py-analysis/results/
+/py-analysis/images/
+/py-analysis/dist/

@@ -167,3 +167,6 @@ docker image save -o dist/go-etl-2026.11.28.tar go-etl:2026.11.28
 | `internal/jobs` | задачи, write-slot, состояния, статусы |
 | `internal/httpapi` | HTTP-контракт |
 | `internal/app` | release/plan, операции, сборка |
+## Сборка Go-образа
+
+Из корня репозитория выполните `docker build -f go-etl/Dockerfile -t openalex/go-etl:dev .`. Общий [schema.sql](../schema.sql) находится в корне репозитория.

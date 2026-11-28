@@ -1,0 +1,27 @@
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.9.40.9
+    environment:
+      CLICKHOUSE_DB: openalex
+      CLICKHOUSE_USER: local_admin
+      CLICKHOUSE_PASSWORD: openalex-local-admin
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:${OPENALEX_CLICKHOUSE_PORT:-19000}:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - type: bind
+        source: ${OPENALEX_SCHEMA_PATH:-../schema.sql}
+        target: /docker-entrypoint-initdb.d/01-schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./sql/local-access.sql:/docker-entrypoint-initdb.d/02-local-access.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "SELECT count() FROM openalex.pipeline_state"']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  clickhouse_data:

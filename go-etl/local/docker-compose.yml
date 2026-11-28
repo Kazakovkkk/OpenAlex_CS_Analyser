@@ -14,7 +14,7 @@ services:
     volumes:
       - ./conf/users.d:/etc/clickhouse-server/users.d:ro
       - ./init/01-users.sql:/docker-entrypoint-initdb.d/01-users.sql:ro
-      - ../schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
+      - ../../schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
       - ../schema_loadtest.sql:/docker-entrypoint-initdb.d/03-loadtest.sql:ro
       - ./init/04-grants.sql:/docker-entrypoint-initdb.d/04-grants.sql:ro
       - ch-data:/var/lib/clickhouse

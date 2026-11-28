@@ -27,3 +27,9 @@
 * Гуляев Илья - инфраструктура, ClickHouse, Docker, дистрибутив
 * Гудков Владислав - Python аналитика и TUI
 * Казаков Вячеслав - Go ETL
+
+## Компоненты
+
+- [Go ETL](go-etl/README.md) загружает данные OpenAlex.
+- [Python и TUI](py-analysis/README.md) рассчитывает показатели и создаёт HTML-отчёт.
+- [Общая схема ClickHouse](schema.sql) применяется обоими компонентами.

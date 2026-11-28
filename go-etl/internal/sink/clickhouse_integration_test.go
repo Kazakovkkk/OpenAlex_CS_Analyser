@@ -86,12 +86,12 @@ func TestIntegrationClickHouseSink(t *testing.T) {
 	}
 	t.Logf("ClickHouse %s at %s, database %s", version, env.addr, env.database)
 
-	repoRoot, err := filepath.Abs("../..")
+	goRoot, err := filepath.Abs("../..")
 	if err != nil {
-		t.Fatalf("repo root: %v", err)
+		t.Fatalf("Go module root: %v", err)
 	}
-	for _, file := range []string{"schema.sql", "schema_loadtest.sql"} {
-		if err := applySQLFile(ctx, admin, filepath.Join(repoRoot, file)); err != nil {
+	for _, file := range []string{filepath.Join(goRoot, "..", "schema.sql"), filepath.Join(goRoot, "schema_loadtest.sql")} {
+		if err := applySQLFile(ctx, admin, file); err != nil {
 			t.Fatalf("apply %s: %v", file, err)
 		}
 	}

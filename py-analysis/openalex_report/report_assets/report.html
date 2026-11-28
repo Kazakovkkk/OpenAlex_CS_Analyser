@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Публикации Computer Science</title>
+  <style>$styles</style>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <h1>Публикации Computer Science</h1>
+      <dl class="snapshot">
+        <div><dt>Дата снимка</dt><dd><time id="snapshot"></time></dd></div>
+        <div><dt>Версия набора</dt><dd id="version"></dd></div>
+      </dl>
+    </header>
+    <nav class="tabs" role="tablist" aria-label="Разделы отчёта">
+      <button id="annual-tab" type="button" role="tab" aria-selected="true" aria-controls="annual">Динамика по годам</button>
+      <button id="growth-tab" type="button" role="tab" aria-selected="false" aria-controls="growth" tabindex="-1">Периоды роста</button>
+    </nav>
+    <noscript><p>Включите JavaScript в браузере, чтобы просматривать графики и фильтры.</p></noscript>
+
+    <section id="annual" role="tabpanel" aria-labelledby="annual-tab">
+      <div class="toolbar">
+        <label>Уровень<select id="annual-level">
+          <option value="cs">Весь Computer Science</option>
+          <option value="subfield">Направления</option>
+          <option value="topic" selected>Темы</option>
+        </select></label>
+        <fieldset class="date-controls"><legend>Диапазон лет</legend>
+          <select id="year-start" aria-label="Начальный год"></select>
+          <span aria-hidden="true">–</span>
+          <select id="year-end" aria-label="Конечный год"></select>
+        </fieldset>
+        <label id="measure-control">Показатель<select id="measure">
+          <option value="share">Доля CS</option><option value="weight">Взвешенный объём</option>
+        </select></label>
+      </div>
+      <div class="workspace" id="annual-workspace">
+        <aside class="sidebar" id="annual-sidebar" aria-labelledby="annual-list-title">
+          <h2 id="annual-list-title">Темы</h2>
+          <input id="annual-search" type="search" placeholder="Поиск по названию" aria-label="Поиск категорий по годам">
+          <label id="direction-control">Направление темы<select id="direction"><option value="">Все направления</option></select></label>
+          <div class="category-list" id="annual-options"></div>
+        </aside>
+        <article class="panel" aria-labelledby="annual-chart-title">
+          <div class="chart-header">
+            <h2 id="annual-chart-title">Доля в корпусе CS</h2>
+            <span class="period-note" id="partial-year" hidden></span>
+          </div>
+          <div class="chart" id="annual-chart"></div>
+          <ul class="legend" id="annual-legend" aria-label="Легенда годового графика"></ul>
+          <p class="note">Доля рассчитывается от всех работ CS за год. При нулевом объёме CS линия доли прерывается.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="growth" role="tabpanel" aria-labelledby="growth-tab" hidden>
+      <div class="toolbar">
+        <label>Уровень<select id="growth-level">
+          <option value="topic">Темы</option><option value="subfield">Направления</option>
+        </select></label>
+        <fieldset class="date-controls"><legend>Диапазон лет</legend>
+          <select id="growth-year-start" aria-label="Начальный год"></select>
+          <span aria-hidden="true">–</span>
+          <select id="growth-year-end" aria-label="Конечный год"></select>
+        </fieldset>
+      </div>
+      <div class="workspace">
+        <aside class="sidebar" aria-labelledby="growth-list-title">
+          <h2 id="growth-list-title">Темы</h2>
+          <input id="growth-search" type="search" placeholder="Поиск по названию" aria-label="Поиск категорий по периодам роста">
+          <label class="check-line"><input id="hide-empty" type="checkbox"> Скрыть категории без интервалов</label>
+          <div class="category-list" id="growth-options"></div>
+        </aside>
+        <article class="panel" aria-labelledby="growth-chart-title">
+          <div class="chart-header">
+            <h2 id="growth-chart-title">Доля по кварталам</h2>
+            <span class="period-note" id="preliminary-quarter" hidden></span>
+          </div>
+          <div class="chart" id="growth-chart"></div>
+          <ul class="legend" id="growth-legend" aria-label="Легенда квартального графика"></ul>
+          <p class="note" id="growth-message" aria-live="polite" hidden></p>
+          <p class="note" id="growth-note">Фон и интервалы рассчитаны по всем завершённым кварталам. Выбор лет меняет отображение. Последний из них предварительный. Для каждой работы используется последнее загруженное значение FWCI. Оно может относиться к более раннему снимку.</p>
+
+          <div class="filters" aria-label="Фильтры интервалов">
+            <section class="filter">
+              <h3><label><input id="volume-enabled" type="checkbox" checked> Объём пика</label></h3>
+              <label>Минимальный вес пика<input id="peak-min" type="number" min="0" step="any" value="20"></label>
+            </section>
+            <section class="filter">
+              <h3><label><input id="venues-enabled" type="checkbox"> Площадки</label></h3>
+              <label>Максимальный HHI<input id="hhi-max" type="number" min="0" max="1" step="any" value="0.25"></label>
+              <label>Минимальный вес площадок<input id="venue-min" type="number" min="0" step="any" value="20"></label>
+              <label>Минимальное покрытие, %<input id="coverage-min" type="number" min="0" max="100" step="any" value="50"></label>
+            </section>
+            <section class="filter">
+              <h3><label><input id="fwci-enabled" type="checkbox"> Цитируемость</label></h3>
+              <label>Минимальная медиана FWCI<input id="fwci-min" type="number" min="0" max="5" step="any" value="0.8"></label>
+            </section>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+  <script type="application/json" id="report-data">$data</script>
+  <script>$script</script>
+</body>
+</html>

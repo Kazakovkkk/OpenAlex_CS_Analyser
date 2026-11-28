@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS pipeline_state
     data_updated_at Nullable(DateTime64(6, 'UTC')),
     data_version UInt64,
     load_state Enum8('idle' = 0, 'loading' = 1),
+    load_phase String DEFAULT '',
     loading_snapshot_date Nullable(Date),
     loading_manifest_id String,
     instance_id String,
@@ -122,18 +123,20 @@ CREATE TABLE IF NOT EXISTS pipeline_state
 ENGINE = MergeTree()
 ORDER BY (id, state_revision);
 
+-- Добавляет фазу в тома, созданные прежней версией DDL.
+ALTER TABLE pipeline_state ADD COLUMN IF NOT EXISTS load_phase String DEFAULT '' AFTER load_state;
+
 -- Инициализатор запускается администратором до старта Go и Python.
 INSERT INTO pipeline_state
 (
-    id, state_revision, snapshot_date, data_updated_at, data_version, load_state,
+    id, state_revision, snapshot_date, data_updated_at, data_version, load_state, load_phase,
     loading_snapshot_date, loading_manifest_id, instance_id, job_id,
     analysis_data_version, analysis_snapshot_date, analysis_completed_at
 )
-SELECT 1, 0, NULL, NULL, 0, 'idle', NULL, '', '', '', 0, NULL, NULL
+SELECT 1, 0, NULL, NULL, 0, 'idle', '', NULL, '', '', '', 0, NULL, NULL
 WHERE NOT EXISTS (SELECT 1 FROM pipeline_state WHERE id = 1);
 
--- Актуальная логическая строка:
--- SELECT * FROM pipeline_state WHERE id = 1 ORDER BY state_revision DESC LIMIT 1
+-- Актуальная строка для id = 1 определяется по максимальной state_revision.
 -- Публикация — синхронный INSERT полной строки с ревизией +1 под pipeline_writer.
 
 CREATE TABLE IF NOT EXISTS etl_checkpoints

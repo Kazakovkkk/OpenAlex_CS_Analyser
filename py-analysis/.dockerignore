@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!requirements.txt
+!openalex_report/
+!openalex_report/**
+!sql/
+!sql/**
+!config/
+!config/presets/
+!config/presets/remote.toml
+**/__pycache__/
