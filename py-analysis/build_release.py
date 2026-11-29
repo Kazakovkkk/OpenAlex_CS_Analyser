@@ -62,7 +62,7 @@ def package_readme(platforms: list[str], local_check: bool, has_reader: bool) ->
         if local_check else ""
     )
     remote = ("Штатный пароль чтения включён в лаунчеры." if has_reader else
-              "Перед запуском задайте выданный пароль в CLICKHOUSE_REMOTE_REPORT_READER_PASSWORD.")
+              "Перед запуском задайте выданный пароль в CLICKHOUSE_REPORT_READER_GEO_PASSWORD.")
     return f"""# OpenAlex MVP
 
 {note}Поддерживаемые платформы движка Docker — {", ".join(platforms)}. Нужны Docker Engine с Linux-контейнерами и Compose. Образы импортируются из папки images.

@@ -44,6 +44,11 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(set(archive.namelist()), expected)
                 self.assertIsNone(archive.testzip())
                 self.assertEqual(archive.read("config/app.toml"), archive.read("config/presets/local.toml"))
+                remote = archive.read("config/presets/remote.toml")
+                self.assertIn(b'database = "openalex_geo"', remote)
+                self.assertIn(b'reader_user = "report_reader_geo"', remote)
+                self.assertIn(b"refresh_analysis = false", remote)
+                self.assertIn(b"CLICKHOUSE_REPORT_READER_GEO_PASSWORD", archive.read("README.md"))
                 self.assertIn(b"\r\n:__OPENALEX_POWERSHELL__\r\n", archive.read("launch.bat"))
                 self.assertEqual(archive.getinfo("launch.sh").external_attr >> 16, 0o100755)
 

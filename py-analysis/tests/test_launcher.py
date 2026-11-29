@@ -75,7 +75,7 @@ class LauncherTests(unittest.TestCase):
     def test_remote_fallback_requires_exact_shipped_identity_and_respects_user_password(self):
         plan(self.config, self.runtime, "remote", str(self.root))
         original = self.current.read_text(encoding="utf-8")
-        key = "CLICKHOUSE_REMOTE_REPORT_READER_PASSWORD"
+        key = "CLICKHOUSE_REPORT_READER_GEO_PASSWORD"
         defaults = {"OPENALEX_DEFAULT_REMOTE_READER_PASSWORD": "private$value"}
         prepare(self.config, self.runtime, False, defaults)
         self.assertEqual(self.override(), {"tui": {"environment": {key: "private$$value"}}})
@@ -84,8 +84,8 @@ class LauncherTests(unittest.TestCase):
 
         for before, after in (
             ("168.113.253.42", "project.test"), ("port = 9440", "port = 9441"),
-            ("secure = true", "secure = false"), ('database = "openalex"', 'database = "another"'),
-            ('reader_user = "report_reader"', 'reader_user = "other"'),
+            ("secure = true", "secure = false"), ('database = "openalex_geo"', 'database = "another"'),
+            ('reader_user = "report_reader_geo"', 'reader_user = "other"'),
         ):
             with self.subTest(field=before):
                 self.current.write_text(original.replace(before, after), encoding="utf-8")
@@ -98,7 +98,7 @@ class LauncherTests(unittest.TestCase):
         prepare(self.config, self.runtime, False, {**defaults, "CUSTOM_READER": "custom-value"})
         self.assertEqual(self.override(), {"tui": {"environment": {"CUSTOM_READER": "custom-value"}}})
         self.assertEqual(read_settings(self.current, {"CUSTOM_READER": "custom-value"})["clickhouse"]["reader"],
-                         {"user": "report_reader", "password": "custom-value", "password_env": "CUSTOM_READER"})
+                         {"user": "report_reader_geo", "password": "custom-value", "password_env": "CUSTOM_READER"})
 
     def test_manual_remote_database_with_local_go_uses_only_supplied_roles(self):
         apply_preset(self.config, "local")

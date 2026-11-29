@@ -12,16 +12,16 @@ offer_shutdown_on_exit = false
 # Хост и порт нативного протокола. Для удалённого сервера с TLS задайте secure = true.
 host = "168.113.253.42"
 port = 9440
-database = "openalex"
+database = "openalex_geo"
 secure = true
 # Путь к своему сертификату CA. Пустое значение использует системное хранилище.
 ca_certs = ""
 # Тайм-ауты в секундах. Пустые значения используют 3 и 300 секунд.
 timeout_seconds = 3
 query_timeout_seconds = 300
-reader_user = "report_reader"
+reader_user = "report_reader_geo"
 # В *_password_env указываются имена переменных, содержащих пароли.
-reader_password_env = "CLICKHOUSE_REMOTE_REPORT_READER_PASSWORD"
+reader_password_env = "CLICKHOUSE_REPORT_READER_GEO_PASSWORD"
 pipeline_writer_user = ""
 python_pipeline_writer_password_env = ""
 
