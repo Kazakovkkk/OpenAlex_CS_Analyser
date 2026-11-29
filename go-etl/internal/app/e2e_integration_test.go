@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -403,6 +404,9 @@ func TestRestartClearsTablesAndKeepsCache(t *testing.T) {
 	if err := pipeDB.QueryRowContext(ctx, "SELECT count() FROM openalex.works").Scan(&one); err == nil {
 		t.Fatal("Go password must not be able to SELECT works")
 	}
+	if err := pipeDB.QueryRowContext(ctx, "SELECT count() FROM openalex.dim_topics").Scan(&one); err == nil {
+		t.Fatal("Go password must not be able to SELECT dim_topics")
+	}
 }
 
 func TestRestartResumesAfterMidwayCleanupFailure(t *testing.T) {
@@ -728,5 +732,347 @@ func TestCorpusFilesReplaysTopicsWithoutMarker(t *testing.T) {
 	}
 	if err := a.verifyTopicsMarker(ctx, relID); err != nil {
 		t.Fatalf("marker must be confirmed: %v", err)
+	}
+}
+
+func fixtureWorkRows() []normalizer.ParquetWork {
+	cs := &normalizer.ParquetPrimaryTopic{
+		ID:    ptr("https://openalex.org/T10001"),
+		Field: &normalizer.ParquetIDRef{ID: ptr("https://openalex.org/fields/17")},
+	}
+	return []normalizer.ParquetWork{{
+		ID: ptr("https://openalex.org/W920001"), Type: ptr("article"),
+		PublicationYear: ptr(int32(2024)), PublicationDate: ptr(int32(20000)),
+		UpdatedDate: ptr(int64(time.Date(2026, 11, 7, 0, 0, 0, 0, time.UTC).UnixMicro())),
+		IsRetracted: ptr(false), PrimaryTopic: cs,
+		Topics: []normalizer.ParquetWorkTopic{{ID: ptr("https://openalex.org/T10001"), Score: ptr(float32(0.9))}},
+	}}
+}
+
+func fixtureTopicRows() []normalizer.ParquetTopic {
+	return []normalizer.ParquetTopic{{
+		ID: ptr("https://openalex.org/T10001"), DisplayName: ptr("Machine Learning"),
+		Subfield: &normalizer.ParquetNamedRef{ID: ptr("https://openalex.org/subfields/1702"), DisplayName: ptr("AI")},
+		Field:    &normalizer.ParquetNamedRef{ID: ptr("https://openalex.org/fields/17"), DisplayName: ptr("CS")},
+		Domain:   &normalizer.ParquetNamedRef{ID: ptr("https://openalex.org/domains/1"), DisplayName: ptr("Physical")},
+	}}
+}
+
+type fixtureControl struct {
+	mu           sync.Mutex
+	manifestSeen int
+	failAfter    int
+	topicReads   int
+}
+
+func (c *fixtureControl) failManifest() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.manifestSeen++
+	return c.failAfter > 0 && c.manifestSeen > c.failAfter
+}
+
+func (c *fixtureControl) setFailAfter(n int) {
+	c.mu.Lock()
+	c.failAfter = n
+	c.manifestSeen = 0
+	c.mu.Unlock()
+}
+
+func (c *fixtureControl) clearFault() {
+	c.mu.Lock()
+	c.failAfter = 0
+	c.mu.Unlock()
+}
+
+func (c *fixtureControl) countTopicRead() {
+	c.mu.Lock()
+	c.topicReads++
+	c.mu.Unlock()
+}
+
+func (c *fixtureControl) topicsRead() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.topicReads
+}
+
+func newControllableFixture(t *testing.T, worksRows []normalizer.ParquetWork,
+	topicsRows []normalizer.ParquetTopic) (*s3.Client, *fixtureControl, func()) {
+	t.Helper()
+	worksKey := "data/parquet/works/updated_date=2026-11-07/part_0.parquet"
+	topicsKey := "data/parquet/topics/part_0.parquet"
+	worksParquet := parquetBytes(t, worksRows)
+	topicsParquet := parquetBytes(t, topicsRows)
+	objects := map[string][]byte{
+		worksKey:  worksParquet,
+		topicsKey: topicsParquet,
+	}
+	objects["data/parquet/works/manifest.json"] = manifestBytes(t, "works", map[string][]byte{worksKey: worksParquet})
+	objects["data/parquet/topics/manifest.json"] = manifestBytes(t, "topics", map[string][]byte{topicsKey: topicsParquet})
+	control := &fixtureControl{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		if strings.HasSuffix(key, "/manifest.json") && control.failManifest() {
+			http.Error(w, "manifest unavailable", http.StatusInternalServerError)
+			return
+		}
+		data, ok := objects[key]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if key == topicsKey {
+			control.countTopicRead()
+		}
+		rangeHdr := r.Header.Get("Range")
+		if rangeHdr == "" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(rangeHdr, "bytes="), "-")
+		start, _ := strconv.ParseInt(parts[0], 10, 64)
+		end, _ := strconv.ParseInt(parts[1], 10, 64)
+		if start < 0 || end >= int64(len(data)) || end < start {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		slice := data[start : end+1]
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(slice)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(slice)
+	}))
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	hc := &http.Client{Transport: rewriteTransport{target: target}}
+	client, err := s3.NewAnonymousClient(context.Background(), s3.WithHTTPClient(hc))
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	return client, control, srv.Close
+}
+
+func newTestApp(t *testing.T, ctx context.Context, client *s3.Client, testAddr, etlPass, pipePass string,
+	wrap func(sink.BatchSink) sink.BatchSink) (*App, *pipeline.Store, ch.Conn) {
+	t.Helper()
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	dataConn, err := etlch.Open(ctx, etlch.RoleETLWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "etl_writer", Password: etlPass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dataConn.Close() })
+	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "pipeline_writer", Password: pipePass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pipeDB.Close() })
+	slot, err := pipeline.NewSlot(pipeDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := pipeline.NewStore(slot, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ckpt, err := pipeline.NewCheckpointStore(dataConn, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snk, err := sink.NewClickHouseSink(dataConn, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchSink sink.BatchSink = snk
+	if wrap != nil {
+		batchSink = wrap(snk)
+	}
+	app := New(Config{
+		S3: client, Sink: batchSink, Pipeline: store, Checkpoints: ckpt,
+		CheckpointDir: t.TempDir(), TargetHost: "127.0.0.1", TargetPort: 9000,
+	}, nil)
+	return app, store, admin
+}
+
+type blockingSink struct {
+	inner   sink.BatchSink
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingSink) WriteWorksBatch(ctx context.Context, b *sink.WorksBatch) error {
+	s.once.Do(func() { close(s.entered) })
+	select {
+	case <-s.release:
+		return s.inner.WriteWorksBatch(ctx, b)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *blockingSink) WriteTopicsBatch(ctx context.Context, b *sink.TopicsBatch) error {
+	return s.inner.WriteTopicsBatch(ctx, b)
+}
+
+func (s *blockingSink) WriteInstitutionsBatch(ctx context.Context, b *sink.InstitutionsBatch) error {
+	return s.inner.WriteInstitutionsBatch(ctx, b)
+}
+
+func (s *blockingSink) Close() error { return s.inner.Close() }
+
+func TestIngestFailureBeforePublishResumesWithoutTopicsReread(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	etlPass := os.Getenv("CLICKHOUSE_ETL_WRITER_PASSWORD")
+	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
+	if testAddr == "" || etlPass == "" || pipePass == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR, CLICKHOUSE_ETL_WRITER_PASSWORD and CLICKHOUSE_GO_WRITER_PASSWORD are required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	client, control, cleanup := newControllableFixture(t, fixtureWorkRows(), fixtureTopicRows())
+	defer cleanup()
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	resetTestStand(ctx, t, admin)
+	backend, store, _ := newTestApp(t, ctx, client, testAddr, etlPass, pipePass, nil)
+
+	control.setFailAfter(2)
+	manager := jobs.NewManager()
+	job, err := manager.Start(ctx, jobs.KindIngest, func(ctx context.Context, j *jobs.Job) error {
+		return backend.RunIngest(ctx, j, httpapi.IngestRequest{Source: "s3", ShardTotal: 1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-job.Done():
+	case <-ctx.Done():
+		t.Fatal("failed job did not finish")
+	}
+	if err := job.Err(); !errors.Is(err, s3.ErrManifestUnavailable) {
+		t.Fatalf("job error = %v, want manifest_unavailable", err)
+	}
+	st, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseFull ||
+		st.DataVersion != 0 || st.SnapshotDate != nil {
+		t.Fatalf("state after pre-publish failure = %+v", st)
+	}
+	var markers uint64
+	if err := admin.QueryRow(ctx,
+		"SELECT count() FROM openalex.etl_checkpoints FINAL WHERE entity = 'topics_nonempty'").Scan(&markers); err != nil {
+		t.Fatal(err)
+	}
+	if markers != 1 {
+		t.Fatalf("topics marker after Topics ack and failure = %d, want 1", markers)
+	}
+	before := control.topicsRead()
+
+	control.clearFault()
+	job2, err := manager.Start(ctx, jobs.KindIngest, func(ctx context.Context, j *jobs.Job) error {
+		return backend.RunIngest(ctx, j, httpapi.IngestRequest{Source: "s3", ShardTotal: 1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-job2.Done():
+	case <-ctx.Done():
+		t.Fatal("resumed job did not finish")
+	}
+	if err := job2.Err(); err != nil {
+		t.Fatalf("resumed job: %v", err)
+	}
+	st, err = store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.DataVersion != 1 || st.LoadState != pipeline.LoadIdle || st.Phase != pipeline.PhaseNone {
+		t.Fatalf("state after resume = %+v, want published version 1", st)
+	}
+	if after := control.topicsRead(); after != before {
+		t.Fatalf("Topics file was reread after the marker: before=%d after=%d", before, after)
+	}
+}
+
+func TestStopBeforePublishLeavesLoadingState(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	etlPass := os.Getenv("CLICKHOUSE_ETL_WRITER_PASSWORD")
+	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
+	if testAddr == "" || etlPass == "" || pipePass == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR, CLICKHOUSE_ETL_WRITER_PASSWORD and CLICKHOUSE_GO_WRITER_PASSWORD are required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	client, cleanup := newFixtureClient(t, fixtureWorkRows(), fixtureTopicRows())
+	defer cleanup()
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	resetTestStand(ctx, t, admin)
+
+	blocker := &blockingSink{entered: make(chan struct{}), release: make(chan struct{})}
+	backend, store, _ := newTestApp(t, ctx, client, testAddr, etlPass, pipePass,
+		func(inner sink.BatchSink) sink.BatchSink {
+			blocker.inner = inner
+			return blocker
+		})
+	manager := jobs.NewManager()
+	job, err := manager.Start(ctx, jobs.KindIngest, func(ctx context.Context, j *jobs.Job) error {
+		return backend.RunIngest(ctx, j, httpapi.IngestRequest{Source: "s3", ShardTotal: 1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-blocker.entered:
+	case <-ctx.Done():
+		t.Fatal("writer did not reach the INSERT")
+	}
+	if !manager.Stop(job.ID()) {
+		t.Fatal("Stop must accept the running job")
+	}
+	close(blocker.release)
+	select {
+	case <-job.Done():
+	case <-ctx.Done():
+		t.Fatal("stopped job did not finish")
+	}
+	if job.State() != jobs.StateStopped {
+		t.Fatalf("job state = %s, want stopped", job.State())
+	}
+	if err := job.Err(); err != nil {
+		t.Fatalf("stopped job error = %v", err)
+	}
+	st, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseFull ||
+		st.DataVersion != 0 || st.SnapshotDate != nil {
+		t.Fatalf("state after Stop = %+v, must stay loading and unpublished", st)
 	}
 }
