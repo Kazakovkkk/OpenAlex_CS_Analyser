@@ -280,7 +280,8 @@ function activate(tab) {
     byId(button.getAttribute("aria-controls")).hidden = !selected;
   }
   if (tab.id === "annual-tab") renderAnnualChart();
-  else renderGrowthChart();
+  if (tab.id === "growth-tab") renderGrowthChart();
+  if (tab.id === "validation-tab") renderValidationChart();
 }
 for (const tab of tabs) {
   tab.addEventListener("click", () => activate(tab));

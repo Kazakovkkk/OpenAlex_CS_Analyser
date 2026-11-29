@@ -29,7 +29,7 @@ h2 { font-size: 1.13rem; line-height: 1.24; font-weight: 650; letter-spacing: -.
 .snapshot > div { border-left: 1px solid #c8c4e5; padding-left: 12px; }
 .snapshot dt { color: var(--muted); font-size: .79rem; }
 .snapshot dd { margin: 3px 0 0; font-size: .98rem; font-weight: 650; }
-.tabs { display: flex; gap: 27px; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 27px; border-bottom: 1px solid var(--line); }
 .tabs button {
   border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted);
   cursor: pointer; font-weight: 650; padding: 12px 2px 13px;
@@ -117,6 +117,36 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .filter h3 label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .filter > label { margin-top: 7px; }
 .filter input[type="number"] { width: 100%; min-height: 32px; padding-block: 3px; }
+.analysis-note { margin: 17px 4px; }
+.table-scroll { overflow-x: auto; margin-top: 14px; }
+#emergence-table { max-height: clamp(220px, 49vh, 530px); overflow: auto; overscroll-behavior-y: contain; }
+#validation-table { max-height: 250px; overflow: auto; }
+.analysis-table { border-collapse: collapse; width: 100%; }
+.analysis-table th, .analysis-table td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: right; white-space: nowrap; }
+.analysis-table th:first-child { text-align: left; white-space: normal; min-width: 170px; }
+.analysis-table thead { background: #f3f2fa; color: var(--muted); font-size: .84rem; }
+.table-scroll thead { position: sticky; top: 0; }
+.analysis-table tbody th { font-weight: 600; }
+.analysis-table button { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; text-align: left; text-decoration: underline; }
+#emergence-table thead th { padding: 0; }
+#emergence-table thead button {
+  display: flex; align-items: center; justify-content: flex-end; gap: 5px; width: 100%;
+  padding: 8px 10px; color: inherit; font-weight: inherit; text-align: inherit; text-decoration: none;
+}
+#emergence-table thead th:first-child button { justify-content: flex-start; }
+#emergence-table thead button:hover, #emergence-table th[aria-sort] button { color: var(--accent); }
+#emergence-table thead button:focus-visible { outline-offset: -2px; }
+#emergence-table thead button::after { content: "↕" / ""; opacity: .65; }
+#emergence-table th[aria-sort="ascending"] button::after { content: "↑" / ""; opacity: 1; }
+#emergence-table th[aria-sort="descending"] button::after { content: "↓" / ""; opacity: 1; }
+.analysis-table tr:has([aria-pressed="true"]) { background: var(--accent-soft); }
+.validation-detail { margin-top: 18px; }
+.validation-detail .chart { height: 260px; }
+#geography-topic { max-width: min(100%, 540px); }
+#geography .toolbar label { min-width: 0; }
+.geography-table { max-height: 430px; overflow: auto; }
+.geography-details { margin: 16px 4px 0; }
+.geography-details summary { color: var(--accent); font-weight: 600; cursor: pointer; }
 
 @media (max-width: 940px) {
   .shell { padding-inline: 25px; }
@@ -126,7 +156,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 @media (max-width: 670px) {
   .shell { padding: 26px 14px 40px; }
   .masthead { margin-bottom: 18px; }
-  .tabs { gap: 17px; }
+  .tabs { column-gap: 17px; }
   .workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .category-list { max-height: 154px; }
   .panel { padding: 13px 10px; }
@@ -134,5 +164,5 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 }
 @media (max-width: 374px) {
   .shell { padding-inline: 9px; }
-  .tabs { gap: 10px; font-size: .9rem; }
+  .tabs { column-gap: 10px; font-size: .9rem; }
 }

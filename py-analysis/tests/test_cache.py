@@ -8,7 +8,7 @@ from unittest.mock import patch
 from clickhouse_driver.errors import NetworkError, ServerException
 
 from openalex_report.cache import (
-    CACHE_TABLES, CS_TOPIC_ROWS, SESSION_LIMIT, STATE_INSERT, STATE_SQL, LoadingInterrupted, LoadingStatus,
+    CACHE_TABLES, CS_TOPIC_ROWS, GEOGRAPHY_SCHEMA_QUERIES, SESSION_LIMIT, STATE_INSERT, STATE_SQL, LoadingInterrupted, LoadingStatus,
     ReportCancelled, State, StateChanged, WriterSession, read_confirmed_cache, read_state, refresh_analysis,
     wait_for_idle,
 )
@@ -142,7 +142,8 @@ class CacheProtocolTests(unittest.TestCase):
         ready = state(version=2, analysis=2, revision=8, phase="incremental")
         reader = ScriptedClient((STATE_SQL, [stale]), (STATE_SQL, [ready]))
         writer = ScriptedClient(
-            (STATE_SQL, [stale]), CS_TOPICS_PRESENT, publish(7, 0, data_version=2, phase="incremental"),
+            (STATE_SQL, [stale]), CS_TOPICS_PRESENT, *((query, []) for query in GEOGRAPHY_SCHEMA_QUERIES),
+            publish(7, 0, data_version=2, phase="incremental"),
             *[(f"TRUNCATE TABLE {table} SYNC", None) for table in CACHE_TABLES],
             ("INSERT INTO cache_period", None), ("INSERT INTO cache_report_topics", None),
             publish(8, 2, NetworkError("lost acknowledgement"), data_version=2, phase="incremental"),
@@ -153,7 +154,8 @@ class CacheProtocolTests(unittest.TestCase):
 
     def test_failed_rebuild_never_publishes_and_next_attempt_restarts(self):
         reader = ScriptedClient((STATE_SQL, [state()]))
-        writer = ScriptedClient((STATE_SQL, [state()]), CS_TOPICS_PRESENT, publish(2, 0),
+        writer = ScriptedClient((STATE_SQL, [state()]), CS_TOPICS_PRESENT,
+                                *((query, []) for query in GEOGRAPHY_SCHEMA_QUERIES), publish(2, 0),
                                 ("TRUNCATE TABLE cache_period SYNC", NetworkError("disconnected")))
         with self.assertRaises(NetworkError):
             self.run_refresh(reader, writer, rebuild=lambda *_: self.fail("unexpected rebuild"))
@@ -162,7 +164,8 @@ class CacheProtocolTests(unittest.TestCase):
 
         reader = ScriptedClient((STATE_SQL, [state(revision=2)]))
         writer = ScriptedClient(
-            (STATE_SQL, [state(revision=2)]), CS_TOPICS_PRESENT, publish(3, 0),
+            (STATE_SQL, [state(revision=2)]), CS_TOPICS_PRESENT, *((query, []) for query in GEOGRAPHY_SCHEMA_QUERIES),
+            publish(3, 0),
             *[(f"TRUNCATE TABLE {table} SYNC", None) for table in CACHE_TABLES],
             ("INSERT INTO cache_report_topics", None), publish(4, 1),
         )
@@ -176,6 +179,15 @@ class CacheProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "нет тем Computer Science"):
             self.run_refresh(reader, writer, confirmed=State(*approved[1:]))
         self.assertTrue(writer.closed)
+        self.assertFalse(writer.responses)
+
+    def test_old_schema_leaves_published_cache_intact(self):
+        approved = state(analysis=1, revision=3)
+        reader = ScriptedClient((STATE_SQL, [approved]))
+        writer = ScriptedClient((STATE_SQL, [approved]), CS_TOPICS_PRESENT,
+                                (GEOGRAPHY_SCHEMA_QUERIES[0], ServerException("Unknown identifier", code=47)))
+        with self.assertRaisesRegex(ValueError, "общую схему ClickHouse"):
+            self.run_refresh(reader, writer, confirmed=State(*approved[1:]))
         self.assertFalse(writer.responses)
 
     def test_no_replacement_physical_connection(self):

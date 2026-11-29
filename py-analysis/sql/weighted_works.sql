@@ -9,7 +9,8 @@ eligible_works AS
 (
     SELECT
         publication_year AS year, publication_date AS full_date, primary_topic_id AS primary_topic,
-        topic_ids AS ids, topic_scores AS scores, primary_source_id AS source_id,
+        topic_ids AS ids, topic_scores AS scores, geography_loaded, country_codes, institution_ids, institution_names,
+        primary_source_id AS source_id,
         primary_source_type AS source_type, fwci, has_fwci
     FROM works FINAL
     WHERE primary_field_id = 17 AND NOT is_retracted AND publication_year > 0
@@ -37,6 +38,7 @@ dated_topics AS
 weighted_works AS
 (
     SELECT year, quarter, source_id, source_type, fwci, has_fwci,
+        geography_loaded, country_codes, institution_ids, institution_names,
         arrayFilter(entry -> entry.1 IN (SELECT topic_id FROM cs_topics),
             multiIf(score_sum > 0,
                     arrayMap(entry -> (entry.1, entry.2 / score_sum),

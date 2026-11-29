@@ -32,7 +32,48 @@ def report_fixture():
     )
 
 
+def emergence_fixture():
+    weights = {
+        20: [25, 25, 25, 25, 125, 125, 125, 125, 150, 150, 150, 150, 150, 150, 150, 150],
+        21: [25, 25, 25, 25, 25, 25, 25, 600, 0, 0, 0, 0, 0, 0, 0, 0],
+        22: [25, 25, 25, 25, 125, 125, 125, 125, 25, 25, 25, 25, 200, 200, 200, 200],
+        23: [3, 3, 3, 750, 125, 125, 125, 125] + [0] * 8,
+        24: [0] * 4 + [10, 20, 30, 40] + [0] * 8,
+        25: [251] * 4 + [400] * 4 + [0] * 8,
+    }
+    periods = []
+    for index in range(16):
+        year, offset = divmod(index, 4)
+        periods.append((2021 + year, offset + 1, "cs", 0, 100_000, 0))
+        periods.extend((2021 + year, offset + 1, "topic", topic_id, series[index], 0)
+                       for topic_id, series in weights.items())
+    periods.extend([(2025, 1, "cs", 0, 100_000, 0), (2025, 1, "topic", 20, 100_000, 0)])
+    return ReportCache(
+        State(1, date(2025, 4, 14), None, 1, "idle", analysis_data_version=1,
+              analysis_snapshot_date=date(2025, 4, 14)), periods, [], [],
+        [(topic_id, f"Тема {topic_id}", 1701, "Направление") for topic_id in weights],
+    )
+
+
 class ReportTests(unittest.TestCase):
+    def test_emergence_and_validation_share_the_rule_and_exclude_preliminary_quarter(self):
+        data = report_data(emergence_fixture())["emergence"]
+        self.assertEqual([item["id"] for item in data["current"]["candidates"]], [22])
+        self.assertEqual(data["current"]["candidates"][0]["recentShare"], 0.002)
+        self.assertEqual([item["year"] for item in data["years"]], [2022])
+        year = data["years"][0]
+        self.assertEqual([item["id"] for item in year["candidates"]], [20, 22])
+        self.assertEqual([item["sustained"] for item in year["candidates"]], [True, False])
+        self.assertEqual(year["baselineSuccesses"], 1)
+        self.assertEqual(data["topicNames"][20], "Тема 20")
+
+    def test_emergence_and_validation_skip_windows_with_missing_cs(self):
+        cache = emergence_fixture()
+        cache.periods.remove((2023, 4, "cs", 0, 100_000, 0))
+        data = report_data(cache)["emergence"]
+        self.assertIsNone(data["current"])
+        self.assertEqual(data["years"], [])
+
     def test_intervals_and_calendar_are_available_before_browser_filters(self):
         data = report_data(report_fixture())
         self.assertEqual(data["version"], "3")

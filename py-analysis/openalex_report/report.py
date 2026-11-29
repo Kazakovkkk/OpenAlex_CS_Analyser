@@ -5,10 +5,11 @@ from pathlib import Path
 from string import Template
 from tempfile import NamedTemporaryFile
 
-from .analysis import share_over
 from .config import COMPONENT_ROOT
 from .cache import ReportCache
-from .periods import last_completed_quarter, period_grid, quarter_number
+from .emergence import emergence_data
+from .geography import report_geography
+from .periods import last_completed_quarter, period_grid, quarter_number, share_over
 
 
 ASSETS = Path(__file__).parent / "report_assets"
@@ -75,6 +76,9 @@ def report_data(cache: ReportCache) -> dict:
         "years": list(annual.periods), "annualCs": annual.cs, "annual": annual_categories,
         "quarters": list(quarterly.periods), "quarterlyCs": quarterly.cs, "growth": growth,
         "subfields": subfields,
+        "emergence": {**emergence_data(quarterly, last_quarter),
+                      "topicNames": {topic_id: name for topic_id, (name, _) in topics.items()}},
+        "geography": report_geography(cache.geography, last_quarter - 1),
     }
 
 
@@ -83,7 +87,8 @@ def write_report(cache: ReportCache, destination: Path = REPORT_PATH, *, replace
     template = Template((ASSETS / "report.html").read_text(encoding="utf-8"))
     html = template.substitute(
         styles=(ASSETS / "report.css").read_text(encoding="utf-8"),
-        script="\n".join((ASSETS / name).read_text(encoding="utf-8") for name in ("chart.js", "report.js")),
+        script="\n".join((ASSETS / name).read_text(encoding="utf-8")
+                         for name in ("chart.js", "report.js", "emergence.js", "geography.js")),
         data=data.replace("<", r"\u003c"),
     )
     destination = destination.resolve()

@@ -4,8 +4,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .cache import State, WriterSession
+from .emergence import current_candidates
 from .kleinberg import burst_states, validate_parameters
-from .periods import PeriodGrid, Point, last_completed_quarter, period_grid, year_and_quarter
+from .periods import PeriodGrid, Point, last_completed_quarter, period_grid, share_over, year_and_quarter
 
 
 SQL_DIR = Path(__file__).resolve().parent.parent / "sql"
@@ -34,11 +35,6 @@ class Burst(NamedTuple):
     @property
     def bounds(self) -> tuple:
         return (*self.key, *year_and_quarter(self.start), *year_and_quarter(self.end))
-
-
-def share_over(points: list[Point]) -> float:
-    total = sum(point.cs for point in points)
-    return fsum(point.weight for point in points) / total if total else 0.0
 
 
 def find_bursts(grid: PeriodGrid, s: float, gamma: float) -> tuple[list[tuple], list[Burst]]:
@@ -100,7 +96,12 @@ def rebuild_analysis(writer: WriterSession, state: State, *, s: float = 1.5, gam
         "FROM cache_period WHERE quarter > 0 AND toUInt32(year) * 4 + quarter - 1 <= %(last_quarter)s",
         {"last_quarter": last_quarter},
     )
-    series, bursts = find_bursts(period_grid(period_rows, quarterly_through=last_quarter), s, gamma)
+    grid = period_grid(period_rows, quarterly_through=last_quarter)
+    candidates = current_candidates(grid, last_quarter - 1)
+    if candidates:
+        writer.execute("INSERT INTO cache_geography\n" + weighted_works + read_sql("geography"),
+                       {"last_quarter": last_quarter - 1, "topic_ids": tuple(item.topic_id for item in candidates)})
+    series, bursts = find_bursts(grid, s, gamma)
     if series:
         writer.execute("INSERT INTO cache_task3_series VALUES", series)
     if not bursts:

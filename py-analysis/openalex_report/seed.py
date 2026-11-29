@@ -99,7 +99,9 @@ def seed(client: Client, profile: str = "demo") -> None:
         client.execute("INSERT INTO dim_topics VALUES", missing_topics)
     missing_works = [work for work in works if work[:2] not in existing_works]
     if missing_works:
-        client.execute("INSERT INTO works VALUES", missing_works)
+        client.execute("INSERT INTO works (work_id, source_updated_at, type, primary_field_id, is_retracted, "
+                       "publication_year, publication_date, primary_topic_id, topic_ids, topic_scores, "
+                       "primary_source_id, primary_source_type, fwci, has_fwci) VALUES", missing_works)
 
     client.execute(
         "INSERT INTO pipeline_state "

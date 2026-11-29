@@ -92,7 +92,9 @@ class AnalysisIntegrationTests(unittest.TestCase):
                     (101, "First", 1703, "Shared"), (102, "Second", 1703, "Shared"),
                     (103, "Fallback", 1712, "Other"), (104, "Non-CS", 2201, "Engineering"),
                 ])
-                client.execute("INSERT INTO works VALUES", [
+                client.execute("INSERT INTO works (work_id, source_updated_at, type, primary_field_id, is_retracted, "
+                               "publication_year, publication_date, primary_topic_id, topic_ids, topic_scores, "
+                               "primary_source_id, primary_source_type, fwci, has_fwci) VALUES", [
                     work(1, [101], [1], full_date=0),
                     work(2, [0, 101, 102], [1, 0, 0.7]),
                     work(3, [0, 101, 102], [1, 0, 0], source=22),

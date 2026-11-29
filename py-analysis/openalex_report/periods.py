@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date
+from math import fsum
 from typing import NamedTuple
 
 
@@ -24,6 +25,11 @@ class Point(NamedTuple):
     @property
     def share(self) -> float | None:
         return self.weight / self.cs if self.cs else None
+
+
+def share_over(points: list[Point]) -> float:
+    total = sum(point.cs for point in points)
+    return fsum(point.weight for point in points) / total if total else 0.0
 
 
 @dataclass

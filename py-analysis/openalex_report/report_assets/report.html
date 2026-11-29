@@ -18,6 +18,9 @@
     <nav class="tabs" role="tablist" aria-label="Разделы отчёта">
       <button id="annual-tab" type="button" role="tab" aria-selected="true" aria-controls="annual">Динамика по годам</button>
       <button id="growth-tab" type="button" role="tab" aria-selected="false" aria-controls="growth" tabindex="-1">Периоды роста</button>
+      <button id="emergence-tab" type="button" role="tab" aria-selected="false" aria-controls="emergence" tabindex="-1">Зарождающиеся темы</button>
+      <button id="validation-tab" type="button" role="tab" aria-selected="false" aria-controls="validation" tabindex="-1">Проверка по годам</button>
+      <button id="geography-tab" type="button" role="tab" aria-selected="false" aria-controls="geography" tabindex="-1">География</button>
     </nav>
     <noscript><p>Включите JavaScript в браузере, чтобы просматривать графики и фильтры.</p></noscript>
 
@@ -102,6 +105,80 @@
           </div>
         </article>
       </div>
+    </section>
+    <section id="emergence" role="tabpanel" aria-labelledby="emergence-tab" hidden>
+      <p class="note analysis-note" id="emergence-method"></p>
+      <article class="panel">
+        <div class="chart-header">
+          <h2>Кандидаты на устойчивый рост</h2>
+          <span class="period-note" id="emergence-window"></span>
+        </div>
+        <p class="note" id="emergence-summary"></p>
+        <div class="table-scroll" id="emergence-table" role="region" aria-label="Список зарождающихся тем" tabindex="0" hidden>
+          <table class="analysis-table">
+            <thead><tr>
+              <th scope="col"><button type="button" data-sort="name">Тема</button></th>
+              <th scope="col"><button type="button" data-sort="priorShare">Доля до</button></th>
+              <th scope="col"><button type="button" data-sort="recentShare">Доля сейчас</button></th>
+              <th scope="col" aria-sort="descending"><button type="button" data-sort="increase">Прирост, п. п.</button></th>
+              <th scope="col"><button type="button" data-sort="recentWeight">Вес сейчас</button></th>
+              <th scope="col"><button type="button" data-sort="growingQuarters">Кварталов роста</button></th>
+            </tr></thead>
+            <tbody id="emergence-rows"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="validation" role="tabpanel" aria-labelledby="validation-tab" hidden>
+      <div class="toolbar"><label>Год отбора<select id="validation-year"></select></label></div>
+      <article class="panel">
+        <h2>Удержание роста в следующие два года</h2>
+        <p class="note" id="validation-summary" aria-live="polite"></p>
+        <p class="note" id="validation-baseline" hidden></p>
+        <p class="note">Все годы рассчитаны по снимку в шапке отчёта. Рост считается устойчивым, если в каждом из двух следующих лет доля темы выше, чем за год до отбора.</p>
+        <div class="table-scroll" id="validation-table" role="region" aria-label="Результаты проверки по темам" tabindex="0" hidden>
+          <table class="analysis-table">
+            <thead><tr><th scope="col">Тема</th><th scope="col" id="validation-prior">Доля до</th><th scope="col" id="validation-recent">Доля при отборе</th><th scope="col" id="validation-first">Первый год</th><th scope="col" id="validation-second">Второй год</th><th scope="col">Рост удержался</th></tr></thead>
+            <tbody id="validation-rows"></tbody>
+          </table>
+        </div>
+        <div class="validation-detail" id="validation-detail" hidden>
+          <h3 id="validation-chart-title"></h3>
+          <div class="chart" id="validation-chart"></div>
+        </div>
+      </article>
+    </section>
+    <section id="geography" role="tabpanel" aria-labelledby="geography-tab" hidden>
+      <div class="toolbar"><label>Тема<select id="geography-topic"></select></label></div>
+      <article class="panel">
+        <h2>Устойчивая активность по странам</h2>
+        <p class="note" id="geography-summary" aria-live="polite"></p>
+        <div id="geography-results" hidden>
+          <p class="note" id="geography-method"></p>
+          <div class="table-scroll geography-table" id="geography-countries" role="region" aria-label="Активность стран" tabindex="0" hidden>
+            <table class="analysis-table">
+              <thead><tr><th scope="col">Страна</th><th scope="col">Первый квартал</th><th scope="col">Задержка, кварталы</th><th scope="col">Вес в двух кварталах</th><th scope="col">Статус</th></tr></thead>
+              <tbody id="geography-country-rows"></tbody>
+            </table>
+          </div>
+          <details class="geography-details" id="geography-organizations" hidden>
+            <summary id="geography-institution-title"></summary>
+            <p class="note">Вес каждой работы делится поровну между её уникальными организациями.</p>
+            <div class="table-scroll" role="region" aria-label="Вклад организаций" tabindex="0"><table class="analysis-table">
+              <thead><tr><th scope="col">Организация</th><th scope="col">Тематический вес</th></tr></thead>
+              <tbody id="geography-institution-rows"></tbody>
+            </table></div>
+          </details>
+          <details class="geography-details">
+            <summary>Покрытие по кварталам</summary>
+            <div class="table-scroll geography-table" role="region" aria-label="Покрытие стран и организаций" tabindex="0"><table class="analysis-table">
+              <thead><tr><th scope="col">Квартал</th><th scope="col">Общий вес темы</th><th scope="col">Со страной</th><th scope="col">С организацией</th></tr></thead>
+              <tbody id="geography-coverage-rows"></tbody>
+            </table></div>
+          </details>
+        </div>
+      </article>
     </section>
   </main>
   <script type="application/json" id="report-data">$data</script>

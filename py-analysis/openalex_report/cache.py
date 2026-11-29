@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from time import sleep
 from typing import NamedTuple
@@ -12,7 +12,11 @@ from .services import clickhouse_client
 
 SESSION_LIMIT = 700  # ClickHouse USER_SESSION_LIMIT_EXCEEDED
 CONNECTION_ERRORS = (NetworkError, SocketTimeoutError, EOFError, OSError)
-CACHE_TABLES = ("cache_period", "cache_task3_series", "cache_task3_bursts", "cache_report_topics")
+CACHE_TABLES = ("cache_period", "cache_task3_series", "cache_task3_bursts", "cache_report_topics", "cache_geography")
+GEOGRAPHY_SCHEMA_QUERIES = (
+    "SELECT geography_loaded, country_codes, institution_ids, institution_names FROM works LIMIT 0",
+    "SELECT * FROM cache_geography LIMIT 0",
+)
 
 CS_TOPIC_ROWS = (
     "FROM dim_topics FINAL WHERE topic_id > 0 AND intDiv(subfield_id, 100) = 17"
@@ -50,6 +54,7 @@ class ReportCache:
     series: list[tuple]
     bursts: list[tuple]
     topics: list[tuple]
+    geography: list[tuple] = field(default_factory=list)
 
 
 class StateChanged(Exception):
@@ -100,10 +105,16 @@ def publish_state(writer: WriterSession, state: State) -> None:
 def read_cached_report(reader: Client, state: State) -> ReportCache | None:
     if state.load_state != "idle" or state.analysis_data_version == 0:
         return None
-    periods, series, bursts, topics = [reader.execute(f"SELECT * FROM {table}") for table in CACHE_TABLES]
+    periods, series, bursts, topics = [reader.execute(f"SELECT * FROM {table}") for table in CACHE_TABLES[:-1]]
+    try:
+        geography = reader.execute("SELECT * FROM cache_geography")
+    except ServerException as exc:
+        if exc.code != 60:  # Old server schema can still provide the existing report sections.
+            raise
+        geography = []
     revision = reader.execute("SELECT max(state_revision) FROM pipeline_state WHERE id = 1")[0][0]
     if revision == state.revision:
-        return ReportCache(state, periods, series, bursts, topics)
+        return ReportCache(state, periods, series, bursts, topics, geography)
     return None
 
 
@@ -193,6 +204,13 @@ def refresh_analysis(
                         if not writer.execute("SELECT count() " + CS_TOPIC_ROWS)[0][0]:
                             raise ValueError("В справочнике ClickHouse нет тем Computer Science. "
                                              "Загрузите справочник тем и повторите обновление анализа.")
+                        try:
+                            for query in GEOGRAPHY_SCHEMA_QUERIES:
+                                writer.execute(query)
+                        except ServerException as exc:
+                            if exc.code not in {47, 60}:
+                                raise
+                            raise ValueError("Для пересчёта примените актуальную общую схему ClickHouse.") from exc
                         progress("Сброс готовности предыдущего комплекта…")
                         invalidated = state._replace(revision=state.revision + 1, analysis_data_version=0,
                                                      analysis_snapshot_date=None, analysis_completed_at=None)
