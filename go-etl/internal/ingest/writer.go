@@ -512,6 +512,10 @@ func (w *Writer) copyWorksRow(b *sink.WorksBatch, i int) {
 	} else {
 		w.works.FWCIs = append(w.works.FWCIs, nil)
 	}
+	w.works.GeographyLoaded = append(w.works.GeographyLoaded, b.GeographyLoaded[i])
+	w.works.CountryCodes = append(w.works.CountryCodes, append([]string(nil), b.CountryCodes[i]...))
+	w.works.InstitutionIDs = append(w.works.InstitutionIDs, append([]uint64(nil), b.InstitutionIDs[i]...))
+	w.works.InstitutionNames = append(w.works.InstitutionNames, append([]string(nil), b.InstitutionNames[i]...))
 }
 
 var errCorpusConflict = fmt.Errorf("%w: conflicting versions of one work", pipeline.ErrCorpusIncomplete)
@@ -555,6 +559,19 @@ func fingerprintWorksRow(b *sink.WorksBatch, i int) uint64 {
 		put(1)
 	} else {
 		put(0)
+	}
+	put(uint64(b.GeographyLoaded[i]))
+	put(uint64(len(b.CountryCodes[i])))
+	for _, code := range b.CountryCodes[i] {
+		putStr(code)
+	}
+	put(uint64(len(b.InstitutionIDs[i])))
+	for _, id := range b.InstitutionIDs[i] {
+		put(id)
+	}
+	put(uint64(len(b.InstitutionNames[i])))
+	for _, name := range b.InstitutionNames[i] {
+		putStr(name)
 	}
 	put(0)
 	return h.Sum64()

@@ -12,7 +12,19 @@ type ParquetWork struct {
 
 	PrimaryTopic    *ParquetPrimaryTopic    `parquet:"primary_topic,optional"`
 	Topics          []ParquetWorkTopic      `parquet:"topics,list,optional" parquet-element:",optional"`
+	Authorships     []ParquetAuthorship     `parquet:"authorships,list,optional" parquet-element:",optional"`
 	PrimaryLocation *ParquetPrimaryLocation `parquet:"primary_location,optional"`
+}
+
+type ParquetAuthorship struct {
+	Countries    []string             `parquet:"countries,list,optional" parquet-element:",optional"`
+	Institutions []ParquetAffiliation `parquet:"institutions,list,optional" parquet-element:",optional"`
+}
+
+type ParquetAffiliation struct {
+	ID          *string `parquet:"id,optional"`
+	CountryCode *string `parquet:"country_code,optional"`
+	DisplayName *string `parquet:"display_name,optional"`
 }
 
 type ParquetIDRef struct {

@@ -23,12 +23,22 @@ CREATE TABLE IF NOT EXISTS works
     primary_source_type LowCardinality(String),
     fwci Float64,
     has_fwci Bool,
+    geography_loaded Bool DEFAULT false,
+    country_codes Array(String),
+    institution_ids Array(UInt64),
+    institution_names Array(String),
     CONSTRAINT valid_work_id CHECK work_id > 0,
     CONSTRAINT valid_publication_year CHECK publication_year > 0,
     CONSTRAINT matching_topic_arrays CHECK length(topic_ids) = length(topic_scores)
 )
 ENGINE = ReplacingMergeTree(source_updated_at)
 ORDER BY work_id;
+
+ALTER TABLE openalex.works
+    ADD COLUMN IF NOT EXISTS geography_loaded Bool DEFAULT false,
+    ADD COLUMN IF NOT EXISTS country_codes Array(String),
+    ADD COLUMN IF NOT EXISTS institution_ids Array(UInt64),
+    ADD COLUMN IF NOT EXISTS institution_names Array(String);
 
 CREATE TABLE IF NOT EXISTS dim_topics
 (
@@ -100,6 +110,18 @@ CREATE TABLE IF NOT EXISTS cache_report_topics
 )
 ENGINE = MergeTree()
 ORDER BY topic_id;
+
+CREATE TABLE IF NOT EXISTS cache_geography
+(
+    topic_id UInt32,
+    period UInt32,
+    kind Enum8('total' = 1, 'loaded' = 2, 'country' = 3, 'institution' = 4),
+    code String,
+    name String,
+    weight Float64
+)
+ENGINE = MergeTree()
+ORDER BY (topic_id, period, kind, code);
 
 CREATE TABLE IF NOT EXISTS pipeline_state
 (

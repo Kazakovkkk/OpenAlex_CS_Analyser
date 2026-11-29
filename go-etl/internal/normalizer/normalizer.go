@@ -170,6 +170,7 @@ func (n *Normalizer) AppendParquetWork(w *ParquetWork, b *sink.WorksBatch) WorkO
 	}
 
 	topicIDs, topicScores := extractParquetTopics(w.Topics)
+	geoLoaded, countries, institutionIDs, institutionNames := normalizeGeography(w)
 
 	b.WorkIDs = append(b.WorkIDs, workID)
 
@@ -188,6 +189,10 @@ func (n *Normalizer) AppendParquetWork(w *ParquetWork, b *sink.WorksBatch) WorkO
 
 	b.TopicIDs = append(b.TopicIDs, topicIDs)
 	b.TopicScores = append(b.TopicScores, topicScores)
+	b.GeographyLoaded = append(b.GeographyLoaded, boolToUint8(geoLoaded))
+	b.CountryCodes = append(b.CountryCodes, countries)
+	b.InstitutionIDs = append(b.InstitutionIDs, institutionIDs)
+	b.InstitutionNames = append(b.InstitutionNames, institutionNames)
 
 	return OutcomeAdded
 }
@@ -275,6 +280,10 @@ func (n *Normalizer) AppendJSONWork(w *JSONWork, b *sink.WorksBatch) WorkOutcome
 
 	b.TopicIDs = append(b.TopicIDs, topicIDs)
 	b.TopicScores = append(b.TopicScores, topicScores)
+	b.GeographyLoaded = append(b.GeographyLoaded, 0)
+	b.CountryCodes = append(b.CountryCodes, nil)
+	b.InstitutionIDs = append(b.InstitutionIDs, nil)
+	b.InstitutionNames = append(b.InstitutionNames, nil)
 
 	return OutcomeAdded
 }

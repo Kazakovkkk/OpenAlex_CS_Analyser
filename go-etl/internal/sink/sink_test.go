@@ -20,6 +20,10 @@ func TestWorksBatchResetAndApproxBytes(t *testing.T) {
 	b.PubDates = append(b.PubDates, b.AllocPubDate(d), nil)
 	b.FWCIs = append(b.FWCIs, b.AllocFWCI(1.5), nil)
 	b.TopicIDs = append(b.TopicIDs, []uint32{10, 20}, nil)
+	b.GeographyLoaded = append(b.GeographyLoaded, 1, 1)
+	b.CountryCodes = append(b.CountryCodes, []string{"US"}, nil)
+	b.InstitutionIDs = append(b.InstitutionIDs, []uint64{42}, nil)
+	b.InstitutionNames = append(b.InstitutionNames, []string{"MIT"}, nil)
 
 	if b.Len() != 2 {
 		t.Fatalf("Len() = %d, want 2", b.Len())
@@ -45,6 +49,9 @@ func TestWorksBatchResetAndApproxBytes(t *testing.T) {
 	}
 	if b.WorkTypes[:2][0] != "" || b.PubDates[:2][0] != nil || b.TopicIDs[:2][0] != nil {
 		t.Fatal("Reset did not clear pointer/string references in backing arrays")
+	}
+	if b.CountryCodes[:2][0] != nil || b.InstitutionIDs[:2][0] != nil || b.InstitutionNames[:2][0] != nil {
+		t.Fatal("Reset did not clear geography references in backing arrays")
 	}
 }
 

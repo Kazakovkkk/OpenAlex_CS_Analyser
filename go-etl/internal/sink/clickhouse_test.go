@@ -134,6 +134,27 @@ func TestValidateWorksBatch(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "scores") {
 		t.Fatalf("unexpected error: %v", err)
 	}
+
+	full = newFullBatch(2)
+	full.InstitutionNames[0] = nil
+	if err := validateWorksBatch(full); err == nil {
+		t.Fatal("unequal geography arrays accepted")
+	} else if !strings.Contains(err.Error(), "institution") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestWorksBatchTrimClearsGeography(t *testing.T) {
+	b := newFullBatch(2)
+	b.Trim(1)
+	if b.Len() != 1 || len(b.GeographyLoaded) != 1 || len(b.CountryCodes) != 1 ||
+		len(b.InstitutionIDs) != 1 || len(b.InstitutionNames) != 1 {
+		t.Fatalf("trimmed batch lengths = %d %d %d %d %d",
+			b.Len(), len(b.GeographyLoaded), len(b.CountryCodes), len(b.InstitutionIDs), len(b.InstitutionNames))
+	}
+	if b.CountryCodes[:2][1] != nil || b.InstitutionIDs[:2][1] != nil || b.InstitutionNames[:2][1] != nil {
+		t.Fatal("Trim did not clear geography references in the dropped row")
+	}
 }
 
 func TestValidateTopicsBatch(t *testing.T) {
@@ -198,6 +219,10 @@ func newFullBatch(n int) *WorksBatch {
 		b.PrimarySourceIDs = append(b.PrimarySourceIDs, uint64(1234))
 		b.PrimarySourceTypes = append(b.PrimarySourceTypes, "journal")
 		b.FWCIs = append(b.FWCIs, b.AllocFWCI(1.5))
+		b.GeographyLoaded = append(b.GeographyLoaded, 1)
+		b.CountryCodes = append(b.CountryCodes, []string{"US"})
+		b.InstitutionIDs = append(b.InstitutionIDs, []uint64{42})
+		b.InstitutionNames = append(b.InstitutionNames, []string{"MIT"})
 	}
 	return b
 }

@@ -124,6 +124,12 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 			UpdatedDate: ptr(int64(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).UnixMicro())),
 			IsRetracted: ptr(false), PrimaryTopic: cs,
 			Topics: []normalizer.ParquetWorkTopic{{ID: ptr("https://openalex.org/T10001"), Score: ptr(float32(0.9))}},
+			Authorships: []normalizer.ParquetAuthorship{{
+				Countries: []string{" us ", "ca"},
+				Institutions: []normalizer.ParquetAffiliation{{
+					ID: ptr("https://openalex.org/I42"), CountryCode: ptr("US"), DisplayName: ptr("MIT"),
+				}},
+			}},
 		},
 		{
 			ID: ptr("https://openalex.org/W900002"), Type: ptr("preprint"),
@@ -265,6 +271,29 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 	}
 	if works != 2 || topics != 1 || checkpoints != 3 || markers != 1 {
 		t.Fatalf("works=%d topics=%d checkpoints=%d markers=%d, want 2/1/3/1", works, topics, checkpoints, markers)
+	}
+
+	var loaded bool
+	var countries []string
+	var institutionIDs []uint64
+	var institutionNames []string
+	if err := admin.QueryRow(ctx,
+		"SELECT geography_loaded, country_codes, institution_ids, institution_names FROM openalex.works FINAL WHERE work_id = 900001").
+		Scan(&loaded, &countries, &institutionIDs, &institutionNames); err != nil {
+		t.Fatalf("geography: %v", err)
+	}
+	if !loaded || len(countries) != 2 || countries[0] != "CA" || countries[1] != "US" ||
+		len(institutionIDs) != 1 || institutionIDs[0] != 42 ||
+		len(institutionNames) != 1 || institutionNames[0] != "MIT" {
+		t.Fatalf("geography = %v %v %v %v", loaded, countries, institutionIDs, institutionNames)
+	}
+	if err := admin.QueryRow(ctx,
+		"SELECT geography_loaded, country_codes, institution_ids, institution_names FROM openalex.works FINAL WHERE work_id = 900002").
+		Scan(&loaded, &countries, &institutionIDs, &institutionNames); err != nil {
+		t.Fatalf("empty geography: %v", err)
+	}
+	if !loaded || len(countries) != 0 || len(institutionIDs) != 0 || len(institutionNames) != 0 {
+		t.Fatalf("empty geography = %v %v %v %v", loaded, countries, institutionIDs, institutionNames)
 	}
 
 	if err := admin.Exec(ctx,

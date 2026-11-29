@@ -34,6 +34,10 @@ var worksColumns = []string{
 	"primary_source_type",
 	"fwci",
 	"has_fwci",
+	"geography_loaded",
+	"country_codes",
+	"institution_ids",
+	"institution_names",
 }
 
 var topicsColumns = []string{
@@ -149,6 +153,10 @@ func (s *ClickHouseSink) WriteWorksBatch(ctx context.Context, b *WorksBatch) err
 			b.PrimarySourceTypes[i],
 			fwci,
 			hasFWCI,
+			b.GeographyLoaded[i] != 0,
+			b.CountryCodes[i],
+			b.InstitutionIDs[i],
+			b.InstitutionNames[i],
 		); err != nil {
 			_ = batch.Abort()
 			return etlch.Classify(fmt.Errorf("sink: append works row %d: %w", i, err))
@@ -260,6 +268,10 @@ func validateWorksBatch(b *WorksBatch) error {
 		{"primary_source_ids", len(b.PrimarySourceIDs)},
 		{"primary_source_types", len(b.PrimarySourceTypes)},
 		{"fwcis", len(b.FWCIs)},
+		{"geography_loaded", len(b.GeographyLoaded)},
+		{"country_codes", len(b.CountryCodes)},
+		{"institution_ids", len(b.InstitutionIDs)},
+		{"institution_names", len(b.InstitutionNames)},
 	}
 	for _, c := range checks {
 		if c.len != n {
@@ -270,6 +282,12 @@ func validateWorksBatch(b *WorksBatch) error {
 		if len(b.TopicIDs[i]) != len(b.TopicScores[i]) {
 			return fmt.Errorf("sink: row %d has %d topic ids and %d scores (schema CHECK requires equal lengths)",
 				i, len(b.TopicIDs[i]), len(b.TopicScores[i]))
+		}
+	}
+	for i := range b.InstitutionIDs {
+		if len(b.InstitutionIDs[i]) != len(b.InstitutionNames[i]) {
+			return fmt.Errorf("sink: row %d has %d institution ids and %d names",
+				i, len(b.InstitutionIDs[i]), len(b.InstitutionNames[i]))
 		}
 	}
 	return nil

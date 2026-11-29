@@ -1,0 +1,33 @@
+[compose]
+start_clickhouse = false
+start_go_etl = false
+
+[actions]
+download_data = false
+refresh_analysis = true
+offer_shutdown_on_exit = false
+
+[clickhouse]
+host = "168.113.253.42"
+port = 9440
+database = "openalex_geo"
+secure = true
+ca_certs = ""
+timeout_seconds = 3
+query_timeout_seconds = 300
+reader_user = "report_reader_geo"
+reader_password_env = "CLICKHOUSE_REPORT_READER_GEO_PASSWORD"
+pipeline_writer_user = "pipeline_writer_geo"
+python_pipeline_writer_password_env = "CLICKHOUSE_PYTHON_WRITER_GEO_PASSWORD"
+
+[go_etl]
+base_url = ""
+timeout_seconds = ""
+poll_seconds = ""
+etl_writer_user = "etl_writer_geo"
+etl_writer_password_env = "CLICKHOUSE_ETL_WRITER_GEO_PASSWORD"
+go_pipeline_writer_password_env = "CLICKHOUSE_GO_WRITER_GEO_PASSWORD"
+
+[kleinberg]
+s = ""
+gamma = ""

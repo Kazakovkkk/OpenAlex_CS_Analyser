@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,6 +202,16 @@ func TestIntegrationClickHouseSink(t *testing.T) {
 		versions.PrimarySourceIDs = append(versions.PrimarySourceIDs, 0)
 		versions.PrimarySourceTypes = append(versions.PrimarySourceTypes, "")
 		versions.FWCIs = append(versions.FWCIs, nil)
+		versions.GeographyLoaded = append(versions.GeographyLoaded, 1)
+		if i == 0 {
+			versions.CountryCodes = append(versions.CountryCodes, []string{"US"})
+			versions.InstitutionIDs = append(versions.InstitutionIDs, []uint64{42})
+			versions.InstitutionNames = append(versions.InstitutionNames, []string{"MIT"})
+		} else {
+			versions.CountryCodes = append(versions.CountryCodes, []string{"CA", "CH"})
+			versions.InstitutionIDs = append(versions.InstitutionIDs, []uint64{7})
+			versions.InstitutionNames = append(versions.InstitutionNames, []string{"ETH"})
+		}
 	}
 	unrelated := buildSmokeWorks(1)
 	unrelated.WorkIDs[0] = 1000
@@ -218,6 +229,19 @@ func TestIntegrationClickHouseSink(t *testing.T) {
 	}
 	if latestType != "article" {
 		t.Fatalf("FINAL type = %q, want the newer version %q", latestType, "article")
+	}
+
+	var latestCountries, latestNames []string
+	var latestIDs []uint64
+	var latestLoaded bool
+	if err := admin.QueryRow(ctx, fmt.Sprintf(
+		"SELECT country_codes, institution_ids, institution_names, geography_loaded FROM `%s`.`works` FINAL WHERE work_id = 999",
+		env.database)).Scan(&latestCountries, &latestIDs, &latestNames, &latestLoaded); err != nil {
+		t.Fatalf("select latest geography: %v", err)
+	}
+	if !latestLoaded || !slices.Equal(latestCountries, []string{"CA", "CH"}) ||
+		!slices.Equal(latestIDs, []uint64{7}) || !slices.Equal(latestNames, []string{"ETH"}) {
+		t.Fatalf("latest geography = %v %v %v %v", latestLoaded, latestCountries, latestIDs, latestNames)
 	}
 
 	if err := admin.Exec(ctx, fmt.Sprintf("DELETE FROM `%s`.`works` WHERE work_id = 999", env.database)); err != nil {
@@ -302,6 +326,24 @@ func buildSmokeWorks(n int) *WorksBatch {
 			b.FWCIs = append(b.FWCIs, b.AllocFWCI(0))
 		default:
 			b.FWCIs = append(b.FWCIs, b.AllocFWCI(1.5))
+		}
+
+		switch i % 3 {
+		case 0:
+			b.GeographyLoaded = append(b.GeographyLoaded, 0)
+			b.CountryCodes = append(b.CountryCodes, nil)
+			b.InstitutionIDs = append(b.InstitutionIDs, nil)
+			b.InstitutionNames = append(b.InstitutionNames, nil)
+		case 1:
+			b.GeographyLoaded = append(b.GeographyLoaded, 1)
+			b.CountryCodes = append(b.CountryCodes, []string{"CA", "US"})
+			b.InstitutionIDs = append(b.InstitutionIDs, []uint64{42})
+			b.InstitutionNames = append(b.InstitutionNames, []string{"MIT"})
+		default:
+			b.GeographyLoaded = append(b.GeographyLoaded, 1)
+			b.CountryCodes = append(b.CountryCodes, []string{"DE"})
+			b.InstitutionIDs = append(b.InstitutionIDs, []uint64{7, 42})
+			b.InstitutionNames = append(b.InstitutionNames, []string{"", "MIT"})
 		}
 	}
 	return b

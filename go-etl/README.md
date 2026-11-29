@@ -78,6 +78,20 @@ etl loadtest --config config/app.toml --duration 30 --target-rps 20000
   хвост батча под отдельным контекстом с пределом 60 с. Незавершённый файл при
   следующем запуске читается с начала.
 
+## География авторов
+
+Для задач 4–6 `works` хранит `geography_loaded`, `country_codes`,
+`institution_ids` и `institution_names`. Go читает `authorships` из Parquet
+Works: страны объединяются из `authorships[].countries` и
+`authorships[].institutions[].country_code` (trim, upper-case, только двухбуквенные
+коды, dedupe, сортировка), организации — положительные ID `I…` (dedupe,
+возрастающий порядок), имена выровнены по ID, при отсутствии — пустая строка.
+Пустые аффилиации дают пустые массивы и `geography_loaded=true`. Старые строки
+после `ALTER` имеют `geography_loaded=false`; для полной истории нужен полный
+выпуск в пустую базу. `cache_geography` создаёт общий DDL, заполняет Python.
+Ограниченный диагностический прогон пишет географию в тестовую базу только при
+`test_target = true`.
+
 ## Состояние и публикация
 
 `pipeline_state` хранит полную строку на каждую ревизию. Колонка

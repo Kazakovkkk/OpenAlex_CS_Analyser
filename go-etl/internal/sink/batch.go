@@ -13,8 +13,8 @@ const (
 	// column widths of openalex.works (MVP schema): work_id(8) +
 	// source_updated_at(8) + primary_field_id(2) + is_retracted(1) +
 	// publication_year(2) + publication_date(4) + primary_topic_id(4) +
-	// primary_source_id(8) + fwci(8) + has_fwci(1) = 46 B.
-	worksFixedBytesPerRow = 8 + 8 + 2 + 1 + 2 + 4 + 4 + 8 + 8 + 1
+	// primary_source_id(8) + fwci(8) + has_fwci(1) = 47 B.
+	worksFixedBytesPerRow = 8 + 8 + 2 + 1 + 2 + 4 + 4 + 8 + 8 + 1 + 1
 
 	// Topics: topic_id(4) + subfield_id(2) + works_count(4) + cited_by_count(4) + updated(8).
 	topicsFixedBytesPerRow = 4 + 2 + 4 + 4 + 8
@@ -44,6 +44,11 @@ type WorksBatch struct {
 
 	FWCIs []*float32
 
+	GeographyLoaded  []uint8
+	CountryCodes     [][]string
+	InstitutionIDs   [][]uint64
+	InstitutionNames [][]string
+
 	pubDateSlab []time.Time
 	fwciSlab    []float32
 }
@@ -66,6 +71,10 @@ func NewWorksBatch(capacity int) *WorksBatch {
 		PrimarySourceIDs:   make([]uint64, 0, capacity),
 		PrimarySourceTypes: make([]string, 0, capacity),
 		FWCIs:              make([]*float32, 0, capacity),
+		GeographyLoaded:    make([]uint8, 0, capacity),
+		CountryCodes:       make([][]string, 0, capacity),
+		InstitutionIDs:     make([][]uint64, 0, capacity),
+		InstitutionNames:   make([][]string, 0, capacity),
 		pubDateSlab:        make([]time.Time, 0, capacity),
 		fwciSlab:           make([]float32, 0, capacity),
 	}
@@ -89,34 +98,38 @@ func (b *WorksBatch) Len() int {
 
 // Trim keeps the first n rows, so a row-level cap is enforced exactly.
 func (b *WorksBatch) Trim(n int) {
-	if n < 0 || n >= b.Len() {
+	old := b.Len()
+	if n < 0 || n >= old {
 		return
+	}
+	for i := n; i < old; i++ {
+		b.WorkTypes[i] = ""
+		b.PubDates[i] = nil
+		b.TopicIDs[i] = nil
+		b.TopicScores[i] = nil
+		b.PrimarySourceTypes[i] = ""
+		b.FWCIs[i] = nil
+		b.CountryCodes[i] = nil
+		b.InstitutionIDs[i] = nil
+		b.InstitutionNames[i] = nil
 	}
 	b.WorkIDs = b.WorkIDs[:n]
 	b.UpdatedDates = b.UpdatedDates[:n]
-	for i := range b.WorkTypes[:n] {
-		b.WorkTypes[i] = ""
-	}
 	b.WorkTypes = b.WorkTypes[:n]
 	b.PrimaryFieldIDs = b.PrimaryFieldIDs[:n]
 	b.IsRetracted = b.IsRetracted[:n]
 	b.PubYears = b.PubYears[:n]
 	b.PubDates = b.PubDates[:n]
 	b.PrimaryTopicIDs = b.PrimaryTopicIDs[:n]
-	for i := range b.TopicIDs[:n] {
-		b.TopicIDs[i] = nil
-	}
 	b.TopicIDs = b.TopicIDs[:n]
-	for i := range b.TopicScores[:n] {
-		b.TopicScores[i] = nil
-	}
 	b.TopicScores = b.TopicScores[:n]
 	b.PrimarySourceIDs = b.PrimarySourceIDs[:n]
-	for i := range b.PrimarySourceTypes[:n] {
-		b.PrimarySourceTypes[i] = ""
-	}
 	b.PrimarySourceTypes = b.PrimarySourceTypes[:n]
 	b.FWCIs = b.FWCIs[:n]
+	b.GeographyLoaded = b.GeographyLoaded[:n]
+	b.CountryCodes = b.CountryCodes[:n]
+	b.InstitutionIDs = b.InstitutionIDs[:n]
+	b.InstitutionNames = b.InstitutionNames[:n]
 }
 
 func (b *WorksBatch) Reset() {
@@ -136,6 +149,19 @@ func (b *WorksBatch) Reset() {
 	b.PrimarySourceTypes = resetWithClear(b.PrimarySourceTypes)
 
 	b.FWCIs = resetWithClear(b.FWCIs)
+	b.GeographyLoaded = b.GeographyLoaded[:0]
+	for i := range b.CountryCodes {
+		b.CountryCodes[i] = nil
+	}
+	b.CountryCodes = resetWithClear(b.CountryCodes)
+	for i := range b.InstitutionIDs {
+		b.InstitutionIDs[i] = nil
+	}
+	b.InstitutionIDs = resetWithClear(b.InstitutionIDs)
+	for i := range b.InstitutionNames {
+		b.InstitutionNames[i] = nil
+	}
+	b.InstitutionNames = resetWithClear(b.InstitutionNames)
 
 	b.pubDateSlab = b.pubDateSlab[:0]
 	b.fwciSlab = b.fwciSlab[:0]
@@ -151,6 +177,9 @@ func (b *WorksBatch) ApproxBytes() int64 {
 	total += sumStringBytes(b.PrimarySourceTypes)
 	total += sumNestedUint32Bytes(b.TopicIDs)
 	total += sumNestedFloat32Bytes(b.TopicScores)
+	total += sumNestedStringBytes(b.CountryCodes)
+	total += sumNestedUint64Bytes(b.InstitutionIDs)
+	total += sumNestedStringBytes(b.InstitutionNames)
 	return total
 }
 
@@ -216,6 +245,24 @@ func sumNestedFloat32Bytes(groups [][]float32) int64 {
 	var total int64
 	for _, g := range groups {
 		total += int64(len(g)) * 4
+	}
+	return total
+}
+
+func sumNestedUint64Bytes(groups [][]uint64) int64 {
+	var total int64
+	for _, g := range groups {
+		total += int64(len(g)) * 8
+	}
+	return total
+}
+
+func sumNestedStringBytes(groups [][]string) int64 {
+	var total int64
+	for _, g := range groups {
+		for _, s := range g {
+			total += int64(len(s))
+		}
 	}
 	return total
 }

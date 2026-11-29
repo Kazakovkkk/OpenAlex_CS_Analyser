@@ -25,7 +25,17 @@ CREATE TABLE IF NOT EXISTS works_loadtest
     primary_source_id UInt64,
     primary_source_type LowCardinality(String),
     fwci Float64,
-    has_fwci Bool
+    has_fwci Bool,
+    geography_loaded Bool DEFAULT false,
+    country_codes Array(String),
+    institution_ids Array(UInt64),
+    institution_names Array(String)
 )
 ENGINE = MergeTree()
 ORDER BY work_id;
+
+ALTER TABLE openalex.works_loadtest
+    ADD COLUMN IF NOT EXISTS geography_loaded Bool DEFAULT false,
+    ADD COLUMN IF NOT EXISTS country_codes Array(String),
+    ADD COLUMN IF NOT EXISTS institution_ids Array(UInt64),
+    ADD COLUMN IF NOT EXISTS institution_names Array(String);

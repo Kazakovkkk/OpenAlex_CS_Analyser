@@ -86,6 +86,10 @@ func worksPortion(key string, updated time.Time, typ string, ids ...uint64) Port
 		b.PrimarySourceIDs = append(b.PrimarySourceIDs, 0)
 		b.PrimarySourceTypes = append(b.PrimarySourceTypes, "")
 		b.FWCIs = append(b.FWCIs, nil)
+		b.GeographyLoaded = append(b.GeographyLoaded, 1)
+		b.CountryCodes = append(b.CountryCodes, []string{"US"})
+		b.InstitutionIDs = append(b.InstitutionIDs, []uint64{42})
+		b.InstitutionNames = append(b.InstitutionNames, []string{"MIT"})
 	}
 	return Portion{Entity: EntityWorks, ObjectKey: key, Attempt: 1, Works: b}
 }
@@ -386,6 +390,33 @@ func TestWriterDuplicateInsideOneFile(t *testing.T) {
 	}
 	if ok, _ := ledger.Has(t.Context(), "works", "file-a"); !ok {
 		t.Fatal("file-a must be checkpointed")
+	}
+}
+
+func TestWriterRejectsGeographyConflict(t *testing.T) {
+	t.Parallel()
+
+	ledger := newMemLedger()
+	w, err := NewWriter(WriterOptions{Sink: &recordingSink{}, Checkpoints: ledger, WorksBatchSize: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan Portion, 8)
+	now := time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC)
+	first := worksPortion("file-a", now, "article", 7)
+	second := worksPortion("file-b", now, "article", 7)
+	second.Works.CountryCodes[0] = []string{"CA"}
+	ch <- first
+	ch <- second
+	ch <- eofPortion("file-a")
+	ch <- eofPortion("file-b")
+	close(ch)
+
+	if _, err := w.Run(t.Context(), ch); !errors.Is(err, pipeline.ErrCorpusIncomplete) {
+		t.Fatalf("Run error = %v, want corpus_incomplete", err)
+	}
+	if ledger.count() != 0 {
+		t.Fatalf("checkpoints = %d, want none after a geography conflict", ledger.count())
 	}
 }
 

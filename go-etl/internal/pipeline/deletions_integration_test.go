@@ -47,6 +47,10 @@ func TestIntegrationDeleteWorks(t *testing.T) {
 		b.PrimarySourceIDs = append(b.PrimarySourceIDs, 0)
 		b.PrimarySourceTypes = append(b.PrimarySourceTypes, "")
 		b.FWCIs = append(b.FWCIs, nil)
+		b.GeographyLoaded = append(b.GeographyLoaded, 1)
+		b.CountryCodes = append(b.CountryCodes, []string{"US"})
+		b.InstitutionIDs = append(b.InstitutionIDs, []uint64{42})
+		b.InstitutionNames = append(b.InstitutionNames, []string{"MIT"})
 	}
 	appendRow(777, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "preprint")
 	appendRow(777, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), "article")

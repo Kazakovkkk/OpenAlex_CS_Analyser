@@ -447,6 +447,10 @@ func assertWorksBatchColumnLengths(t *testing.T, b *sink.WorksBatch, want int) {
 		"PrimarySourceIDs":   len(b.PrimarySourceIDs),
 		"PrimarySourceTypes": len(b.PrimarySourceTypes),
 		"FWCIs":              len(b.FWCIs),
+		"GeographyLoaded":    len(b.GeographyLoaded),
+		"CountryCodes":       len(b.CountryCodes),
+		"InstitutionIDs":     len(b.InstitutionIDs),
+		"InstitutionNames":   len(b.InstitutionNames),
 	}
 	for name, got := range cols {
 		if got != want {
