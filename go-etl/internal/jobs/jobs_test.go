@@ -7,7 +7,30 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go-etl/internal/ingest"
 )
+
+func TestFinalizeTimeoutIsFailedNotStopped(t *testing.T) {
+	t.Parallel()
+
+	m := NewManager()
+	ctx, cancel := context.WithCancel(context.Background())
+	j, err := m.Start(ctx, KindIngest, func(ctx context.Context, j *Job) error {
+		cancel()
+		return ingest.ErrFinalizeTimeout
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-j.Done()
+	if j.State() != StateFailed {
+		t.Fatalf("state = %s, want failed", j.State())
+	}
+	if !errors.Is(j.Err(), ingest.ErrFinalizeTimeout) {
+		t.Fatalf("err = %v, want ErrFinalizeTimeout", j.Err())
+	}
+}
 
 func waitState(t *testing.T, j *Job, want State) {
 	t.Helper()

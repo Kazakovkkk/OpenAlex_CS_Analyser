@@ -265,6 +265,52 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 	if works != 2 || topics != 1 || checkpoints != 3 || markers != 1 {
 		t.Fatalf("works=%d topics=%d checkpoints=%d markers=%d, want 2/1/3/1", works, topics, checkpoints, markers)
 	}
+
+	if err := admin.Exec(ctx,
+		"ALTER TABLE openalex.etl_checkpoints DELETE WHERE entity = 'topics_nonempty' SETTINGS mutations_sync = 2"); err != nil {
+		t.Fatalf("delete topics marker: %v", err)
+	}
+	if err := admin.Exec(ctx,
+		`INSERT INTO openalex.pipeline_state
+		 (id, state_revision, snapshot_date, data_updated_at, data_version, load_state,
+		  loading_snapshot_date, loading_manifest_id, instance_id, job_id,
+		  analysis_data_version, analysis_snapshot_date, analysis_completed_at, load_phase)
+		 SELECT 1, state_revision + 1, snapshot_date, data_updated_at, data_version, 'loading',
+		        snapshot_date, loading_manifest_id, 'inst-old', 'job-old',
+		        analysis_data_version, analysis_snapshot_date, analysis_completed_at, 'incremental'
+		   FROM openalex.pipeline_state
+		  ORDER BY state_revision DESC LIMIT 1`); err != nil {
+		t.Fatalf("prepare old-version loading row: %v", err)
+	}
+
+	job2, err := manager.Start(ctx, jobs.KindIngest, func(ctx context.Context, j *jobs.Job) error {
+		return backend.RunIngest(ctx, j, httpapi.IngestRequest{Source: "s3", ShardTotal: 1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-job2.Done():
+	case <-ctx.Done():
+		t.Fatal("resumed job did not finish")
+	}
+	if err := job2.Err(); err != nil {
+		t.Fatalf("resumed ingest failed: %v", err)
+	}
+	st2, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.DataVersion != 2 || st2.LoadState != pipeline.LoadIdle || st2.Phase != pipeline.PhaseNone {
+		t.Fatalf("state after old-version resume = %+v, want published version 2", st2)
+	}
+	if err := admin.QueryRow(ctx,
+		"SELECT count() FROM openalex.etl_checkpoints FINAL WHERE entity = 'topics_nonempty'").Scan(&markers); err != nil {
+		t.Fatal(err)
+	}
+	if markers != 1 {
+		t.Fatalf("topics marker after resume = %d, want 1", markers)
+	}
 }
 
 func TestRestartClearsTablesAndKeepsCache(t *testing.T) {
@@ -356,6 +402,259 @@ func TestRestartClearsTablesAndKeepsCache(t *testing.T) {
 	var one uint64
 	if err := pipeDB.QueryRowContext(ctx, "SELECT count() FROM openalex.works").Scan(&one); err == nil {
 		t.Fatal("Go password must not be able to SELECT works")
+	}
+}
+
+func TestRestartResumesAfterMidwayCleanupFailure(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	if testAddr == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR is not set")
+	}
+	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
+	if pipePass == "" {
+		t.Skip("CLICKHOUSE_GO_WRITER_PASSWORD is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	resetTestStand(ctx, t, admin)
+	if err := admin.Exec(ctx, "DROP TABLE IF EXISTS openalex.dim_topics_bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Exec(ctx,
+		"INSERT INTO openalex.works (work_id, source_updated_at, type, primary_field_id, is_retracted, publication_year, publication_date, primary_topic_id, topic_ids, topic_scores, primary_source_id, primary_source_type, fwci, has_fwci) VALUES (1, now64(6), 'article', 17, false, 2024, 20240101, 1, [1], [0.5], 0, '', 0, true)"); err != nil {
+		t.Fatal(err)
+	}
+
+	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "pipeline_writer", Password: pipePass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeDB.Close()
+	slot, err := pipeline.NewSlot(pipeDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := pipeline.NewStore(slot, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := pipeline.RestartParams{
+		InstanceID: "inst-midfail", JobID: "job-midfail", ManifestID: "release-midfail",
+		SnapshotDate: time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC),
+	}
+	if err := admin.Exec(ctx, "RENAME TABLE openalex.dim_topics TO openalex.dim_topics_bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Restart(ctx, params); err == nil {
+		t.Fatal("Restart must fail while dim_topics is unavailable")
+	}
+	st, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseResetting {
+		t.Fatalf("state after failed cleanup = %s/%s, want loading/resetting", st.LoadState, st.Phase)
+	}
+	var works uint64
+	if err := admin.QueryRow(ctx, "SELECT count() FROM openalex.works").Scan(&works); err != nil {
+		t.Fatal(err)
+	}
+	if works != 0 {
+		t.Fatalf("works = %d after the first clear, want 0", works)
+	}
+
+	if err := admin.Exec(ctx, "RENAME TABLE openalex.dim_topics_bak TO openalex.dim_topics"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Restart(ctx, params); err != nil {
+		t.Fatalf("resume resetting: %v", err)
+	}
+	st, err = store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseFull {
+		t.Fatalf("state after resume = %s/%s, want loading/full", st.LoadState, st.Phase)
+	}
+}
+
+func TestIngestRejectedTopicsFailsWithoutPublishing(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	if testAddr == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR is not set")
+	}
+	etlPass := os.Getenv("CLICKHOUSE_ETL_WRITER_PASSWORD")
+	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
+	if etlPass == "" || pipePass == "" {
+		t.Skip("CLICKHOUSE_ETL_WRITER_PASSWORD/CLICKHOUSE_GO_WRITER_PASSWORD are not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	cs := &normalizer.ParquetPrimaryTopic{
+		ID:    ptr("https://openalex.org/T10001"),
+		Field: &normalizer.ParquetIDRef{ID: ptr("https://openalex.org/fields/17")},
+	}
+	works := []normalizer.ParquetWork{{
+		ID: ptr("https://openalex.org/W910001"), Type: ptr("article"),
+		PublicationYear: ptr(int32(2024)), PublicationDate: ptr(int32(20000)),
+		UpdatedDate: ptr(int64(time.Date(2026, 11, 7, 0, 0, 0, 0, time.UTC).UnixMicro())),
+		IsRetracted: ptr(false), PrimaryTopic: cs,
+		Topics: []normalizer.ParquetWorkTopic{{ID: ptr("https://openalex.org/T10001"), Score: ptr(float32(0.9))}},
+	}}
+	topics := []normalizer.ParquetTopic{{
+		ID: ptr("broken"), DisplayName: ptr("rejected"),
+	}}
+	client, cleanup := newFixtureClient(t, works, topics)
+	defer cleanup()
+
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	resetTestStand(ctx, t, admin)
+
+	dataConn, err := etlch.Open(ctx, etlch.RoleETLWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "etl_writer", Password: etlPass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataConn.Close()
+	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "pipeline_writer", Password: pipePass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeDB.Close()
+	slot, err := pipeline.NewSlot(pipeDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := pipeline.NewStore(slot, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ckpt, err := pipeline.NewCheckpointStore(dataConn, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snk, err := sink.NewClickHouseSink(dataConn, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := New(Config{
+		S3: client, Sink: snk, Pipeline: store, Checkpoints: ckpt,
+		CheckpointDir: t.TempDir(),
+		TargetHost:    "127.0.0.1", TargetPort: 9000,
+	}, nil)
+	manager := jobs.NewManager()
+	job, err := manager.Start(ctx, jobs.KindIngest, func(ctx context.Context, j *jobs.Job) error {
+		return backend.RunIngest(ctx, j, httpapi.IngestRequest{Source: "s3", ShardTotal: 1})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-job.Done():
+	case <-ctx.Done():
+		t.Fatal("job did not finish")
+	}
+	if err := job.Err(); !errors.Is(err, pipeline.ErrCorpusIncomplete) {
+		t.Fatalf("job error = %v, want corpus_incomplete", err)
+	}
+
+	st, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseFull {
+		t.Fatalf("state = %s/%s, want loading/full", st.LoadState, st.Phase)
+	}
+	if st.DataVersion != 0 || st.SnapshotDate != nil {
+		t.Fatalf("failed load must not publish: %+v", st)
+	}
+}
+
+func newFixtureClient(t *testing.T, worksRows []normalizer.ParquetWork, topicsRows []normalizer.ParquetTopic) (*s3.Client, func()) {
+	t.Helper()
+	worksKey := "data/parquet/works/updated_date=2026-11-07/part_0.parquet"
+	topicsKey := "data/parquet/topics/part_0.parquet"
+	worksParquet := parquetBytes(t, worksRows)
+	topicsParquet := parquetBytes(t, topicsRows)
+	objects := map[string][]byte{
+		worksKey:  worksParquet,
+		topicsKey: topicsParquet,
+	}
+	objects["data/parquet/works/manifest.json"] = manifestBytes(t, "works", map[string][]byte{worksKey: worksParquet})
+	objects["data/parquet/topics/manifest.json"] = manifestBytes(t, "topics", map[string][]byte{topicsKey: topicsParquet})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		data, ok := objects[key]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		rangeHdr := r.Header.Get("Range")
+		if rangeHdr == "" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data)
+			return
+		}
+		parts := strings.Split(strings.TrimPrefix(rangeHdr, "bytes="), "-")
+		start, _ := strconv.ParseInt(parts[0], 10, 64)
+		end, _ := strconv.ParseInt(parts[1], 10, 64)
+		if start < 0 || end >= int64(len(data)) || end < start {
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		slice := data[start : end+1]
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+		w.Header().Set("Content-Length", strconv.Itoa(len(slice)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(slice)
+	}))
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	hc := &http.Client{Transport: rewriteTransport{target: target}}
+	client, err := s3.NewAnonymousClient(context.Background(), s3.WithHTTPClient(hc))
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	return client, srv.Close
+}
+
+func resetTestStand(ctx context.Context, t *testing.T, admin ch.Conn) {
+	t.Helper()
+	for _, q := range []string{
+		"TRUNCATE TABLE openalex.works",
+		"TRUNCATE TABLE openalex.dim_topics",
+		"TRUNCATE TABLE openalex.etl_checkpoints",
+		"TRUNCATE TABLE openalex.pipeline_state",
+		`INSERT INTO openalex.pipeline_state
+		 (id, state_revision, snapshot_date, data_updated_at, data_version, load_state,
+		  loading_snapshot_date, loading_manifest_id, instance_id, job_id,
+		  analysis_data_version, analysis_snapshot_date, analysis_completed_at, load_phase)
+		 VALUES (1, 0, NULL, NULL, 0, 'idle', NULL, '', '', '', 0, NULL, NULL, 'none')`,
+	} {
+		if err := admin.Exec(ctx, q); err != nil {
+			t.Fatalf("reset test stand: %v", err)
+		}
 	}
 }
 
