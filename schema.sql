@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS pipeline_state
     data_updated_at Nullable(DateTime64(6, 'UTC')),
     data_version UInt64,
     load_state Enum8('idle' = 0, 'loading' = 1),
-    load_phase String DEFAULT '',
+    load_phase Enum8('none' = 0, 'resetting' = 1, 'full' = 2, 'incremental' = 3) DEFAULT 'none',
     loading_snapshot_date Nullable(Date),
     loading_manifest_id String,
     instance_id String,
@@ -117,14 +117,14 @@ CREATE TABLE IF NOT EXISTS pipeline_state
     analysis_data_version UInt64,
     analysis_snapshot_date Nullable(Date),
     analysis_completed_at Nullable(DateTime64(6, 'UTC')),
-    load_phase Enum8('none' = 0, 'resetting' = 1, 'full' = 2, 'incremental' = 3) DEFAULT 'none',
     CONSTRAINT singleton_state CHECK id = 1
 )
 ENGINE = MergeTree()
 ORDER BY (id, state_revision);
 
 -- Добавляет фазу в тома, созданные прежней версией DDL.
-ALTER TABLE pipeline_state ADD COLUMN IF NOT EXISTS load_phase String DEFAULT '' AFTER load_state;
+ALTER TABLE pipeline_state ADD COLUMN IF NOT EXISTS load_phase
+    Enum8('none' = 0, 'resetting' = 1, 'full' = 2, 'incremental' = 3) DEFAULT 'none' AFTER load_state;
 
 -- Инициализатор запускается администратором до старта Go и Python.
 INSERT INTO pipeline_state
@@ -133,7 +133,7 @@ INSERT INTO pipeline_state
     loading_snapshot_date, loading_manifest_id, instance_id, job_id,
     analysis_data_version, analysis_snapshot_date, analysis_completed_at
 )
-SELECT 1, 0, NULL, NULL, 0, 'idle', '', NULL, '', '', '', 0, NULL, NULL
+SELECT 1, 0, NULL, NULL, 0, 'idle', 'none', NULL, '', '', '', 0, NULL, NULL
 WHERE NOT EXISTS (SELECT 1 FROM pipeline_state WHERE id = 1);
 
 -- Актуальная строка для id = 1 определяется по максимальной state_revision.

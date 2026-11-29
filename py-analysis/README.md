@@ -112,13 +112,42 @@ $env:CLICKHOUSE_PYTHON_WRITER_PASSWORD = 'openalex-local-python'
 
 ## Обновление общей схемы
 
-На новом томе поле `pipeline_state.load_phase` создаётся из общего `schema.sql`. Для существующего тома примените добавление столбца через администратора ClickHouse до запуска новой версии Python.
+На новом томе поле `pipeline_state.load_phase` создаётся из общего `schema.sql`. Для существующего тома остановите Go ETL и Python TUI и проверьте тип столбца через администратора ClickHouse.
 
 ```sql
-ALTER TABLE openalex.pipeline_state ADD COLUMN IF NOT EXISTS load_phase String DEFAULT '' AFTER load_state;
+SELECT type, default_expression
+FROM system.columns
+WHERE database = 'openalex' AND table = 'pipeline_state' AND name = 'load_phase';
 ```
 
-Существующие строки и кэш сохраняются. Для старых строк фаза пуста. Новые значения записывает Go, а Python копирует их при публикации своей ревизии. Готовность анализа по-прежнему определяется версиями данных и кэша.
+Если столбца ещё нет, добавьте его. Для прежних строк будет читаться `none`.
+
+```sql
+ALTER TABLE openalex.pipeline_state ADD COLUMN IF NOT EXISTS load_phase
+    Enum8('none' = 0, 'resetting' = 1, 'full' = 2, 'incremental' = 3) DEFAULT 'none' AFTER load_state;
+```
+
+Если столбец уже имеет тип `String`, сначала проверьте, что запрос ниже возвращает пустой результат. Если он вернул строки, проверьте значения фаз перед сменой типа.
+
+```sql
+SELECT DISTINCT load_phase
+FROM openalex.pipeline_state
+WHERE load_phase NOT IN ('', 'none', 'resetting', 'full', 'incremental');
+```
+
+Замените пустые значения на `none`, затем смените тип. Выполните команды в одной сессии и дождитесь завершения каждой перед запуском Go и Python.
+
+```sql
+SET mutations_sync = 1;
+SET alter_sync = 1;
+
+ALTER TABLE openalex.pipeline_state UPDATE load_phase = 'none' WHERE load_phase = '';
+
+ALTER TABLE openalex.pipeline_state MODIFY COLUMN load_phase
+    Enum8('none' = 0, 'resetting' = 1, 'full' = 2, 'incremental' = 3) DEFAULT 'none';
+```
+
+Для столбца с указанными `Enum8` и значением по умолчанию `none` обновление схемы не требуется. Go записывает фазы, а Python копирует их при публикации своей ревизии. Готовность анализа определяется версиями данных и кэша.
 
 ## Проверка
 
