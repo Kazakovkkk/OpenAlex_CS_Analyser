@@ -45,3 +45,5 @@ __pycache__/
 /py-analysis/results/
 /py-analysis/images/
 /py-analysis/dist/
+*.txt
+!/py-analysis/requirements.txt

@@ -64,16 +64,8 @@ func (s *Store) Restart(ctx context.Context, p RestartParams) (State, error) {
 		}
 
 		for _, table := range []string{"works", "dim_topics", "etl_checkpoints"} {
-			if _, err := conn.ExecContext(ctx, "TRUNCATE TABLE "+s.table(table)); err != nil {
+			if _, err := conn.ExecContext(ctx, "TRUNCATE TABLE "+s.table(table)+" SYNC"); err != nil {
 				return fmt.Errorf("pipeline: truncate %s: %w", table, err)
-			}
-		}
-		// pipeline_writer may read works and dim_topics, so verify the two data
-		// tables explicitly. etl_checkpoints is write-only for this user; a
-		// successful synchronous TRUNCATE is its confirmation.
-		for _, table := range []string{"works", "dim_topics"} {
-			if err := s.verifyEmpty(ctx, conn, table); err != nil {
-				return err
 			}
 		}
 
@@ -91,15 +83,4 @@ func (s *Store) Restart(ctx context.Context, p RestartParams) (State, error) {
 		return err
 	})
 	return out, err
-}
-
-func (s *Store) verifyEmpty(ctx context.Context, conn Conn, table string) error {
-	var n uint64
-	if err := conn.QueryRowContext(ctx, "SELECT count() FROM "+s.table(table)).Scan(&n); err != nil {
-		return fmt.Errorf("pipeline: verify %s is empty: %w", table, err)
-	}
-	if n != 0 {
-		return fmt.Errorf("pipeline: %s still has %d row(s) after TRUNCATE", table, n)
-	}
-	return nil
 }

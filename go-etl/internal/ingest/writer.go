@@ -22,6 +22,8 @@ const (
 	EntityTopics Entity = "topics"
 )
 
+const TopicsMarkerEntity = "topics_nonempty"
+
 // Portion is one buffer handed from a worker to the single writer. Ownership of
 // Works/Topics transfers with the portion: the writer always returns it to the
 // pool, even when it drops the portion after an error.
@@ -52,6 +54,7 @@ type WriterOptions struct {
 	TopicsBatchSize int
 	Logger          *slog.Logger
 	FinalTimeout    time.Duration
+	TopicsMarkerKey string
 }
 
 type fileProgress struct {
@@ -67,25 +70,36 @@ type rowVersion struct {
 	updated int64
 }
 
+type pendingRow struct {
+	hash    uint64
+	waiters []string
+}
+
 type Writer struct {
 	opts WriterOptions
 
-	works  *sink.WorksBatch
-	topics *sink.TopicsBatch
-	// accFiles mirrors the rows of the accumulators: the file each row belongs
-	// to, so an acknowledged INSERT can settle its checkpoint.
+	works      *sink.WorksBatch
+	topics     *sink.TopicsBatch
 	workFiles  []string
+	workKeys   []rowVersion
 	topicFiles []string
 
-	files map[string]*fileProgress
-	seen  map[rowVersion]uint64
+	files     map[string]*fileProgress
+	pending   map[rowVersion]*pendingRow
+	confirmed map[rowVersion]uint64
 
 	result Result
 	err    error
 
-	finishCtx    context.Context
-	finishCancel context.CancelFunc
+	writeCtx    context.Context
+	writeCancel context.CancelFunc
+	doneCh      chan struct{}
+	onError     func()
+
+	topicsMarkerDone bool
 }
+
+var ErrFinalizeTimeout = errors.New("ingest: finalization deadline exceeded")
 
 func NewWriter(opts WriterOptions) (*Writer, error) {
 	if opts.Sink == nil {
@@ -107,12 +121,13 @@ func NewWriter(opts WriterOptions) (*Writer, error) {
 		opts.Logger = slog.Default()
 	}
 	return &Writer{
-		opts:   opts,
-		works:  opts.Pool.Get(),
-		topics: sink.NewTopicsBatch(opts.TopicsBatchSize),
-		files:  make(map[string]*fileProgress, 64),
-		seen:   make(map[rowVersion]uint64, 1<<20),
-		result: Result{},
+		opts:      opts,
+		works:     opts.Pool.Get(),
+		topics:    sink.NewTopicsBatch(opts.TopicsBatchSize),
+		files:     make(map[string]*fileProgress, 64),
+		pending:   make(map[rowVersion]*pendingRow, 1<<20),
+		confirmed: make(map[rowVersion]uint64, 1<<20),
+		result:    Result{},
 	}, nil
 }
 
@@ -123,56 +138,79 @@ func (w *Writer) Result() Result { return w.result }
 // finishes the current insert, flushes the remainder and settles only fully
 // read files.
 func (w *Writer) Run(runCtx context.Context, portions <-chan Portion) (Result, error) {
-	if runCtx.Err() != nil && w.finishCtx == nil {
-		w.startFinish(runCtx)
-	}
+	w.doneCh = make(chan struct{})
+	w.writeCtx, w.writeCancel = context.WithCancel(context.WithoutCancel(runCtx))
+	defer func() {
+		close(w.doneCh)
+		w.writeCancel()
+	}()
+	go w.watchCancellation(runCtx)
+
 	for p := range portions {
-		if runCtx.Err() != nil && w.finishCtx == nil {
-			w.startFinish(runCtx)
-		}
 		if w.err != nil {
 			w.release(p)
 			continue
 		}
-		if err := w.handle(runCtx, p); err != nil {
-			w.err = err
+		if err := w.handle(p); err != nil {
+			w.setError(err)
 		}
 	}
 	if w.err != nil {
 		w.discardAccumulators()
 		w.result.FilesDone, w.result.FilesSkipped = w.fileCounts()
-		return w.result, w.err
+		return w.result, w.classifyFinalError(w.err)
 	}
-	ctx := w.writeCtx(runCtx)
-	if err := w.flushWorks(ctx); err != nil {
-		w.err = err
+	if err := w.flushWorks(); err != nil {
+		w.setError(err)
 		w.discardAccumulators()
 		w.result.FilesDone, w.result.FilesSkipped = w.fileCounts()
-		return w.result, err
+		return w.result, w.classifyFinalError(err)
 	}
-	if err := w.flushTopics(ctx); err != nil {
-		w.err = err
+	if err := w.flushTopics(); err != nil {
+		w.setError(err)
 		w.discardAccumulators()
 		w.result.FilesDone, w.result.FilesSkipped = w.fileCounts()
-		return w.result, err
+		return w.result, w.classifyFinalError(err)
 	}
-	if err := w.settleCheckpoints(ctx); err != nil {
+	if err := w.settleCheckpoints(); err != nil {
 		w.err = err
 	}
 	w.result.FilesDone, w.result.FilesSkipped = w.fileCounts()
-	return w.result, w.err
+	return w.result, w.classifyFinalError(w.err)
 }
 
-func (w *Writer) startFinish(runCtx context.Context) {
-	base := context.WithoutCancel(runCtx)
-	w.finishCtx, w.finishCancel = context.WithTimeout(base, w.opts.FinalTimeout)
-}
-
-func (w *Writer) writeCtx(runCtx context.Context) context.Context {
-	if w.finishCtx != nil {
-		return w.finishCtx
+func (w *Writer) watchCancellation(runCtx context.Context) {
+	select {
+	case <-runCtx.Done():
+		timer := time.NewTimer(w.opts.FinalTimeout)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			w.writeCancel()
+		case <-w.doneCh:
+		}
+	case <-w.doneCh:
 	}
-	return runCtx
+}
+
+func (w *Writer) classifyFinalError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if w.writeCtx.Err() != nil {
+		return fmt.Errorf("%w: %v", ErrFinalizeTimeout, err)
+	}
+	return err
+}
+
+func (w *Writer) setError(err error) {
+	if err == nil || w.err != nil {
+		return
+	}
+	w.err = err
+	if w.onError != nil {
+		w.onError()
+	}
 }
 
 func (w *Writer) release(p Portion) {
@@ -189,10 +227,11 @@ func (w *Writer) discardAccumulators() {
 	}
 	w.topics = nil
 	w.workFiles = nil
+	w.workKeys = nil
 	w.topicFiles = nil
 }
 
-func (w *Writer) handle(runCtx context.Context, p Portion) error {
+func (w *Writer) handle(p Portion) error {
 	if p.Err != nil {
 		return p.Err
 	}
@@ -200,7 +239,7 @@ func (w *Writer) handle(runCtx context.Context, p Portion) error {
 	if p.EOF {
 		file.eof = true
 		if file.pending == 0 && !file.done {
-			if err := w.mark(file, w.writeCtx(runCtx)); err != nil {
+			if err := w.mark(file, w.writeCtx); err != nil {
 				return err
 			}
 		}
@@ -211,14 +250,14 @@ func (w *Writer) handle(runCtx context.Context, p Portion) error {
 		if p.Works == nil {
 			return nil
 		}
-		err := w.appendWorks(runCtx, file, p)
+		err := w.appendWorks(file, p)
 		w.opts.Pool.Put(p.Works)
 		return err
 	case EntityTopics:
 		if p.Topics == nil {
 			return nil
 		}
-		err := w.appendTopics(runCtx, file, p)
+		err := w.appendTopics(file, p)
 		p.Topics = nil
 		return err
 	default:
@@ -236,25 +275,35 @@ func (w *Writer) file(entity Entity, key string) *fileProgress {
 	return f
 }
 
-func (w *Writer) appendWorks(runCtx context.Context, file *fileProgress, p Portion) error {
+func (w *Writer) appendWorks(file *fileProgress, p Portion) error {
 	b := p.Works
+	fileKey := progressKey(file)
 	for i := 0; i < b.Len(); i++ {
 		rv := rowVersion{id: b.WorkIDs[i], updated: b.UpdatedDates[i].UnixMicro()}
 		hash := fingerprintWorksRow(b, i)
-		if prev, ok := w.seen[rv]; ok {
+		if prev, ok := w.confirmed[rv]; ok {
 			if prev != hash {
-				return fmt.Errorf("%w: work_id %d at %s has conflicting content",
-					errCorpusConflict, rv.id, b.UpdatedDates[i].UTC().Format(time.RFC3339Nano))
+				return conflictError(rv, b.UpdatedDates[i])
 			}
 			w.result.DedupDropped++
 			continue
 		}
-		w.seen[rv] = hash
+		if prev, ok := w.pending[rv]; ok {
+			if prev.hash != hash {
+				return conflictError(rv, b.UpdatedDates[i])
+			}
+			w.result.DedupDropped++
+			prev.waiters = append(prev.waiters, fileKey)
+			file.pending++
+			continue
+		}
+		w.pending[rv] = &pendingRow{hash: hash}
 		file.pending++
 		w.copyWorksRow(b, i)
-		w.workFiles = append(w.workFiles, string(file.entity)+"|"+file.key)
+		w.workFiles = append(w.workFiles, fileKey)
+		w.workKeys = append(w.workKeys, rv)
 		if w.works.Len() >= w.opts.WorksBatchSize {
-			if err := w.flushWorks(w.writeCtx(runCtx)); err != nil {
+			if err := w.flushWorks(); err != nil {
 				return err
 			}
 		}
@@ -262,7 +311,16 @@ func (w *Writer) appendWorks(runCtx context.Context, file *fileProgress, p Porti
 	return nil
 }
 
-func (w *Writer) appendTopics(runCtx context.Context, file *fileProgress, p Portion) error {
+func progressKey(f *fileProgress) string {
+	return string(f.entity) + "|" + f.key
+}
+
+func conflictError(rv rowVersion, updated time.Time) error {
+	return fmt.Errorf("%w: work_id %d at %s has conflicting content",
+		errCorpusConflict, rv.id, updated.UTC().Format(time.RFC3339Nano))
+}
+
+func (w *Writer) appendTopics(file *fileProgress, p Portion) error {
 	b := p.Topics
 	for i := 0; i < b.Len(); i++ {
 		file.pending++
@@ -280,7 +338,7 @@ func (w *Writer) appendTopics(runCtx context.Context, file *fileProgress, p Port
 		w.topics.UpdatedDates = append(w.topics.UpdatedDates, b.UpdatedDates[i])
 		w.topicFiles = append(w.topicFiles, string(file.entity)+"|"+file.key)
 		if w.topics.Len() >= w.opts.TopicsBatchSize {
-			if err := w.flushTopics(w.writeCtx(runCtx)); err != nil {
+			if err := w.flushTopics(); err != nil {
 				return err
 			}
 		}
@@ -288,10 +346,11 @@ func (w *Writer) appendTopics(runCtx context.Context, file *fileProgress, p Port
 	return nil
 }
 
-func (w *Writer) flushWorks(ctx context.Context) error {
+func (w *Writer) flushWorks() error {
 	if w.works == nil || w.works.Len() == 0 {
 		return nil
 	}
+	ctx := w.writeCtx
 	n := w.works.Len()
 	approxBytes := w.works.ApproxBytes()
 	start := time.Now()
@@ -301,8 +360,17 @@ func (w *Writer) flushWorks(ctx context.Context) error {
 	w.recordBatch(start, n, approxBytes)
 	w.result.Written += uint64(n)
 	w.result.WorksWritten += uint64(n)
-	for _, fileKey := range w.workFiles {
-		w.settleRow(fileKey)
+	for i, rv := range w.workKeys {
+		w.settleRow(w.workFiles[i])
+		p, ok := w.pending[rv]
+		if !ok {
+			continue
+		}
+		for _, fileKey := range p.waiters {
+			w.settleRow(fileKey)
+		}
+		w.confirmed[rv] = p.hash
+		delete(w.pending, rv)
 	}
 	for _, id := range w.works.WorkIDs {
 		if w.opts.KnownIDs != nil {
@@ -311,13 +379,15 @@ func (w *Writer) flushWorks(ctx context.Context) error {
 	}
 	w.works.Reset()
 	w.workFiles = w.workFiles[:0]
-	return w.settleCheckpoints(ctx)
+	w.workKeys = w.workKeys[:0]
+	return w.settleCheckpoints()
 }
 
-func (w *Writer) flushTopics(ctx context.Context) error {
+func (w *Writer) flushTopics() error {
 	if w.topics == nil || w.topics.Len() == 0 {
 		return nil
 	}
+	ctx := w.writeCtx
 	n := w.topics.Len()
 	approxBytes := w.topics.ApproxBytes()
 	start := time.Now()
@@ -327,12 +397,18 @@ func (w *Writer) flushTopics(ctx context.Context) error {
 	w.recordBatch(start, n, approxBytes)
 	w.result.Written += uint64(n)
 	w.result.TopicsWritten += uint64(n)
+	if !w.topicsMarkerDone && w.opts.TopicsMarkerKey != "" {
+		if err := w.ensureTopicsMarker(ctx); err != nil {
+			return err
+		}
+		w.topicsMarkerDone = true
+	}
 	for _, fileKey := range w.topicFiles {
 		w.settleRow(fileKey)
 	}
 	w.topics.Reset()
 	w.topicFiles = w.topicFiles[:0]
-	return w.settleCheckpoints(ctx)
+	return w.settleCheckpoints()
 }
 
 func (w *Writer) recordBatch(start time.Time, rows int, bytes int64) {
@@ -356,13 +432,33 @@ func (w *Writer) settleRow(fileKey string) {
 // settleCheckpoints marks every file that reached EOF and has no unacknowledged
 // rows. A failed checkpoint write is re-read from the ledger; if the mark cannot
 // be confirmed, the job fails.
-func (w *Writer) settleCheckpoints(ctx context.Context) error {
+func (w *Writer) settleCheckpoints() error {
 	for _, f := range w.files {
 		if f.done || !f.eof || f.pending != 0 {
 			continue
 		}
-		if err := w.mark(f, ctx); err != nil {
+		if err := w.mark(f, w.writeCtx); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (w *Writer) ensureTopicsMarker(ctx context.Context) error {
+	if w.opts.Checkpoints == nil {
+		return nil
+	}
+	ok, err := w.opts.Checkpoints.Has(ctx, TopicsMarkerEntity, w.opts.TopicsMarkerKey)
+	if err != nil {
+		return fmt.Errorf("ingest: read topics marker: %w", err)
+	}
+	if ok {
+		return nil
+	}
+	if err := w.opts.Checkpoints.MarkDone(ctx, TopicsMarkerEntity, w.opts.TopicsMarkerKey); err != nil {
+		ok, herr := w.opts.Checkpoints.Has(ctx, TopicsMarkerEntity, w.opts.TopicsMarkerKey)
+		if herr != nil || !ok {
+			return fmt.Errorf("ingest: topics marker was not confirmed: %w", err)
 		}
 	}
 	return nil

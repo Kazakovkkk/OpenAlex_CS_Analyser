@@ -66,6 +66,7 @@ func RunWriterJob(ctx context.Context, opts WriterJobOptions) (Result, error) {
 	defer cancel()
 
 	portions := make(chan Portion, opts.Workers*2)
+	opts.Writer.onError = cancel
 	type writerOutcome struct {
 		result Result
 		err    error

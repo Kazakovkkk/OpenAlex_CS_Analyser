@@ -24,10 +24,14 @@ func env(k, def string) string {
 
 func openConn(t *testing.T, user, password, db string) ch.Conn {
 	t.Helper()
+	addr := strings.TrimSpace(os.Getenv("ETL_TEST_CH_ADDR"))
+	if addr == "" {
+		t.Skip("ETL_TEST_CH_ADDR must be set explicitly; refusing to touch an unspecified ClickHouse")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, err := etlch.Open(ctx, etlch.RoleETLWriter, etlch.Options{
-		Addr:        env("ETL_TEST_CH_ADDR", "127.0.0.1:9000"),
+		Addr:        addr,
 		Database:    db,
 		User:        user,
 		Password:    password,
@@ -47,9 +51,6 @@ func TestIntegrationPipelineProtocol(t *testing.T) {
 	db := env("ETL_TEST_CH_DB", "openalex")
 	admin := openConn(t, env("ETL_TEST_CH_ADMIN_USER", "default"), os.Getenv("ETL_TEST_CH_ADMIN_PASSWORD"), db)
 	defer admin.Close()
-	pipeConn := openConn(t, env("ETL_TEST_CH_PIPELINE_USER", "pipeline_writer"),
-		env("ETL_TEST_CH_PIPELINE_PASSWORD", "dev-go-writer-password"), db)
-	defer pipeConn.Close()
 	dataConn := openConn(t, env("ETL_TEST_CH_USER", "etl_writer"),
 		env("ETL_TEST_CH_PASSWORD", "dev-etl-writer-password"), db)
 	defer dataConn.Close()
@@ -68,7 +69,22 @@ func TestIntegrationPipelineProtocol(t *testing.T) {
 	}
 	reset()
 
-	store, err := NewStore(pipeConn, db)
+	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
+		Addr:        strings.TrimSpace(os.Getenv("ETL_TEST_CH_ADDR")),
+		Database:    db,
+		User:        env("ETL_TEST_CH_PIPELINE_USER", "pipeline_writer"),
+		Password:    env("ETL_TEST_CH_PIPELINE_PASSWORD", "dev-go-writer-password"),
+		DialTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("pipeline database: %v", err)
+	}
+	defer pipeDB.Close()
+	slot, err := NewSlot(pipeDB)
+	if err != nil {
+		t.Fatalf("NewSlot: %v", err)
+	}
+	store, err := NewStore(slot, db)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -141,7 +157,7 @@ func TestIntegrationPipelineProtocol(t *testing.T) {
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	st, err = store.Publish(ctx, PublishParams{
 		InstanceID: "inst-test", JobID: "ing-1", ManifestID: begin.ManifestID,
-		SnapshotDate: begin.SnapshotDate, DataChanged: true, Now: now,
+		SnapshotDate: begin.SnapshotDate, Bump: true, Now: now,
 	})
 	if err != nil {
 		t.Fatalf("Publish: %v", err)
@@ -185,7 +201,7 @@ func TestIntegrationPipelineProtocol(t *testing.T) {
 	}
 	if _, err := store.Publish(ctx, PublishParams{
 		InstanceID: "inst-test", JobID: "ing-2", ManifestID: "works-2027-01-13-def",
-		SnapshotDate: time.Date(2027, 1, 13, 0, 0, 0, 0, time.UTC), DataChanged: true, Now: now,
+		SnapshotDate: time.Date(2027, 1, 13, 0, 0, 0, 0, time.UTC), Bump: true, Now: now,
 	}); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("Publish after race error = %v, want ErrRevisionConflict", err)
 	}
@@ -193,7 +209,7 @@ func TestIntegrationPipelineProtocol(t *testing.T) {
 	// 7. Publish without an active load is refused.
 	reset()
 	if _, err := store.Publish(ctx, PublishParams{
-		InstanceID: "nobody", JobID: "none", DataChanged: false, Now: now,
+		InstanceID: "nobody", JobID: "none", Bump: false, Now: now,
 	}); !errors.Is(err, ErrNotLoading) {
 		t.Fatalf("Publish without load error = %v, want ErrNotLoading", err)
 	}

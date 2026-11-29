@@ -36,7 +36,7 @@ func envOr(key, def string) string {
 
 func loadCHEnv() chEnv {
 	return chEnv{
-		addr:           envOr("ETL_TEST_CH_ADDR", "127.0.0.1:9000"),
+		addr:           strings.TrimSpace(os.Getenv("ETL_TEST_CH_ADDR")),
 		adminUser:      envOr("ETL_TEST_CH_ADMIN_USER", "default"),
 		adminPassword:  os.Getenv("ETL_TEST_CH_ADMIN_PASSWORD"),
 		writerUser:     envOr("ETL_TEST_CH_USER", "etl_writer"),
@@ -44,6 +44,13 @@ func loadCHEnv() chEnv {
 		pipeUser:       envOr("ETL_TEST_CH_PIPELINE_USER", "pipeline_writer"),
 		pipePassword:   envOr("ETL_TEST_CH_PIPELINE_PASSWORD", "dev-go-writer-password"),
 		database:       envOr("ETL_TEST_CH_DB", "openalex"),
+	}
+}
+
+func requireExplicitCH(t *testing.T, env chEnv) {
+	t.Helper()
+	if env.addr == "" {
+		t.Skip("ETL_TEST_CH_ADDR must be set explicitly; refusing to clean an unspecified ClickHouse")
 	}
 }
 
@@ -63,6 +70,7 @@ func TestIntegrationClickHouseSink(t *testing.T) {
 	defer cancel()
 
 	env := loadCHEnv()
+	requireExplicitCH(t, env)
 
 	boot, err := openCH(ctx, env, etlch.RoleETLWriter, env.adminUser, env.adminPassword, "default")
 	if err != nil {
@@ -234,6 +242,7 @@ func TestIntegrationPipelineWriterSessionLimit(t *testing.T) {
 	defer cancel()
 
 	env := loadCHEnv()
+	requireExplicitCH(t, env)
 	first, err := openCH(ctx, env, etlch.RolePipelineWriter, env.pipeUser, env.pipePassword, "default")
 	if err != nil {
 		t.Skipf("clickhouse is not available at %s (%v)", env.addr, err)

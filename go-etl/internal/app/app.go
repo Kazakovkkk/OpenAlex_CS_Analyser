@@ -239,6 +239,10 @@ func (a *App) runIngestS3(ctx context.Context, j *jobs.Job, req httpapi.IngestRe
 	}
 
 	pool := sink.NewWorksBatchPool(batchSize, sink.DefaultMaxPooledCap)
+	topicsMarkerKey := ""
+	if len(plan.Topics) > 0 {
+		topicsMarkerKey = rel.ID
+	}
 	files, skipped, ferr := a.corpusFiles(ctx, plan)
 	if ferr != nil {
 		return ferr
@@ -255,6 +259,7 @@ func (a *App) runIngestS3(ctx context.Context, j *jobs.Job, req httpapi.IngestRe
 		WorksBatchSize:  batchSize,
 		TopicsBatchSize: 5_000,
 		Logger:          a.logger,
+		TopicsMarkerKey: topicsMarkerKey,
 	})
 	if werr != nil {
 		return werr
@@ -278,8 +283,10 @@ func (a *App) runIngestS3(ctx context.Context, j *jobs.Job, req httpapi.IngestRe
 	if res.Stopped {
 		return nil
 	}
-	if len(plan.Topics) > 0 && res.TopicsWritten == 0 {
-		return fmt.Errorf("%w: the required Topics dictionary is empty", pipeline.ErrCorpusIncomplete)
+	if len(plan.Topics) > 0 {
+		if err := a.verifyTopicsMarker(ctx, rel.ID); err != nil {
+			return err
+		}
 	}
 	if err := a.verifyRequiredCheckpoints(ctx, plan); err != nil {
 		return err
@@ -344,6 +351,14 @@ func (a *App) corpusFiles(ctx context.Context, plan *loadPlan) ([]ingest.JobFile
 			return nil, 0, fmt.Errorf("app: load topics checkpoints: %w", err)
 		}
 	}
+	replayTopics := false
+	if len(plan.Topics) > 0 && a.cfg.Checkpoints != nil && len(doneTopics) > 0 {
+		marked, err := a.cfg.Checkpoints.Has(ctx, ingest.TopicsMarkerEntity, plan.Release.ID)
+		if err != nil {
+			return nil, 0, fmt.Errorf("app: read topics marker: %w", err)
+		}
+		replayTopics = !marked
+	}
 	files := make([]ingest.JobFile, 0, len(plan.Works)+len(plan.Topics))
 	skipped := 0
 	for _, e := range plan.Works {
@@ -354,13 +369,29 @@ func (a *App) corpusFiles(ctx context.Context, plan *loadPlan) ([]ingest.JobFile
 		files = append(files, ingest.JobFile{Entity: ingest.EntityWorks, Entry: e})
 	}
 	for _, e := range plan.Topics {
-		if _, ok := doneTopics[e.URL]; ok {
-			skipped++
-			continue
+		if !replayTopics {
+			if _, ok := doneTopics[e.URL]; ok {
+				skipped++
+				continue
+			}
 		}
 		files = append(files, ingest.JobFile{Entity: ingest.EntityTopics, Entry: e})
 	}
 	return files, skipped, nil
+}
+
+func (a *App) verifyTopicsMarker(ctx context.Context, releaseID string) error {
+	if a.cfg.Checkpoints == nil {
+		return nil
+	}
+	ok, err := a.cfg.Checkpoints.Has(ctx, ingest.TopicsMarkerEntity, releaseID)
+	if err != nil {
+		return fmt.Errorf("app: read topics marker: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: the required Topics dictionary was not confirmed", pipeline.ErrCorpusIncomplete)
+	}
+	return nil
 }
 
 func (a *App) verifyRequiredCheckpoints(ctx context.Context, plan *loadPlan) error {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"go-etl/internal/adapters/s3"
 	etlch "go-etl/internal/clickhouse"
 	"go-etl/internal/httpapi"
+	"go-etl/internal/ingest"
 	"go-etl/internal/jobs"
 	"go-etl/internal/normalizer"
 	"go-etl/internal/pipeline"
@@ -77,6 +79,10 @@ func manifestBytes(t *testing.T, entity string, files map[string][]byte) []byte 
 }
 
 func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	if testAddr == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR is not set; refusing to clean a database without an explicit test address")
+	}
 	etlPass := os.Getenv("CLICKHOUSE_ETL_WRITER_PASSWORD")
 	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
 	if etlPass == "" || pipePass == "" {
@@ -85,10 +91,9 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// Local stand cleanup through the passwordless default user.
-	admin, err := ch.Open(&ch.Options{Addr: []string{"127.0.0.1:9000"}, Auth: ch.Auth{Database: "openalex"}})
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
 	if err != nil {
-		t.Skipf("local ClickHouse is not available: %v", err)
+		t.Skipf("test ClickHouse is not available: %v", err)
 	}
 	defer admin.Close()
 	for _, q := range []string{
@@ -182,14 +187,14 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 	}
 
 	dataConn, err := etlch.Open(ctx, etlch.RoleETLWriter, etlch.Options{
-		Addr: "127.0.0.1:9000", Database: "openalex", User: "etl_writer", Password: etlPass,
+		Addr: testAddr, Database: "openalex", User: "etl_writer", Password: etlPass,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer dataConn.Close()
 	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
-		Addr: "127.0.0.1:9000", Database: "openalex", User: "pipeline_writer", Password: pipePass,
+		Addr: testAddr, Database: "openalex", User: "pipeline_writer", Password: pipePass,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +247,7 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 		t.Fatalf("state after ingest = %+v", st)
 	}
 
-	var works, topics, checkpoints uint64
+	var works, topics, checkpoints, markers uint64
 	for _, q := range []struct {
 		name string
 		sql  string
@@ -251,12 +256,178 @@ func TestLocalIngestPublishesWorksAndTopics(t *testing.T) {
 		{"works", "SELECT count() FROM openalex.works", &works},
 		{"topics", "SELECT count() FROM openalex.dim_topics", &topics},
 		{"checkpoints", "SELECT count() FROM openalex.etl_checkpoints", &checkpoints},
+		{"markers", "SELECT count() FROM openalex.etl_checkpoints FINAL WHERE entity = 'topics_nonempty'", &markers},
 	} {
 		if err := admin.QueryRow(ctx, q.sql).Scan(q.dst); err != nil {
 			t.Fatalf("%s: %v", q.name, err)
 		}
 	}
-	if works != 2 || topics != 1 || checkpoints != 2 {
-		t.Fatalf("works=%d topics=%d checkpoints=%d, want 2/1/2", works, topics, checkpoints)
+	if works != 2 || topics != 1 || checkpoints != 3 || markers != 1 {
+		t.Fatalf("works=%d topics=%d checkpoints=%d markers=%d, want 2/1/3/1", works, topics, checkpoints, markers)
+	}
+}
+
+func TestRestartClearsTablesAndKeepsCache(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	if testAddr == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR is not set")
+	}
+	pipePass := os.Getenv("CLICKHOUSE_GO_WRITER_PASSWORD")
+	if pipePass == "" {
+		t.Skip("CLICKHOUSE_GO_WRITER_PASSWORD is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	for _, q := range []string{
+		"TRUNCATE TABLE openalex.works",
+		"TRUNCATE TABLE openalex.dim_topics",
+		"TRUNCATE TABLE openalex.etl_checkpoints",
+		"TRUNCATE TABLE openalex.cache_period",
+		"TRUNCATE TABLE openalex.pipeline_state",
+		`INSERT INTO openalex.pipeline_state
+		 (id, state_revision, snapshot_date, data_updated_at, data_version, load_state,
+		  loading_snapshot_date, loading_manifest_id, instance_id, job_id,
+		  analysis_data_version, analysis_snapshot_date, analysis_completed_at, load_phase)
+		 VALUES (1, 0, '2026-10-14', now64(6), 1, 'idle', NULL, 'old-release', 'inst-old', 'job-old',
+		         1, '2026-10-14', now64(6), 'none')`,
+		"INSERT INTO openalex.works (work_id, source_updated_at, type, primary_field_id, is_retracted, publication_year, publication_date, primary_topic_id, topic_ids, topic_scores, primary_source_id, primary_source_type, fwci, has_fwci) VALUES (1, now64(6), 'article', 17, false, 2024, 20240101, 1, [1], [0.5], 0, '', 0, true)",
+		"INSERT INTO openalex.dim_topics VALUES (1, 'topic', 1, 'subfield')",
+		"INSERT INTO openalex.etl_checkpoints VALUES ('works', 'old-file', now64(6))",
+		"INSERT INTO openalex.cache_period VALUES (2026, 1, 'cs', 0, 1, 100)",
+	} {
+		if err := admin.Exec(ctx, q); err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+	}
+
+	pipeDB, err := etlch.OpenSQL(etlch.RolePipelineWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "pipeline_writer", Password: pipePass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeDB.Close()
+	slot, err := pipeline.NewSlot(pipeDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := pipeline.NewStore(slot, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.Restart(ctx, pipeline.RestartParams{
+		InstanceID: "inst-new", JobID: "job-new", ManifestID: "new-release",
+		SnapshotDate: time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Restart with the Go password: %v", err)
+	}
+
+	st, err := store.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LoadState != pipeline.LoadLoading || st.Phase != pipeline.PhaseFull {
+		t.Fatalf("state = %s/%s, want loading/full", st.LoadState, st.Phase)
+	}
+	for _, table := range []string{"works", "dim_topics", "etl_checkpoints"} {
+		var n uint64
+		if err := admin.QueryRow(ctx, "SELECT count() FROM openalex."+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Fatalf("%s has %d row(s) after restart", table, n)
+		}
+	}
+	var cache uint64
+	if err := admin.QueryRow(ctx, "SELECT count() FROM openalex.cache_period").Scan(&cache); err != nil {
+		t.Fatal(err)
+	}
+	if cache != 1 {
+		t.Fatalf("cache_period = %d, want the old cache preserved", cache)
+	}
+
+	var one uint64
+	if err := pipeDB.QueryRowContext(ctx, "SELECT count() FROM openalex.works").Scan(&one); err == nil {
+		t.Fatal("Go password must not be able to SELECT works")
+	}
+}
+
+func TestCorpusFilesReplaysTopicsWithoutMarker(t *testing.T) {
+	testAddr := os.Getenv("CLICKHOUSE_TEST_ADDR")
+	if testAddr == "" {
+		t.Skip("CLICKHOUSE_TEST_ADDR is not set")
+	}
+	etlPass := os.Getenv("CLICKHOUSE_ETL_WRITER_PASSWORD")
+	if etlPass == "" {
+		t.Skip("CLICKHOUSE_ETL_WRITER_PASSWORD is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	admin, err := ch.Open(&ch.Options{Addr: []string{testAddr}, Auth: ch.Auth{Database: "openalex"}})
+	if err != nil {
+		t.Skipf("test ClickHouse is not available: %v", err)
+	}
+	defer admin.Close()
+	if err := admin.Exec(ctx, "TRUNCATE TABLE openalex.etl_checkpoints"); err != nil {
+		t.Fatal(err)
+	}
+
+	dataConn, err := etlch.Open(ctx, etlch.RoleETLWriter, etlch.Options{
+		Addr: testAddr, Database: "openalex", User: "etl_writer", Password: etlPass,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataConn.Close()
+	ckpt, err := pipeline.NewCheckpointStore(dataConn, "openalex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ckpt.MarkDone(ctx, "works", "works-file"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ckpt.MarkDone(ctx, "topics", "topics-file"); err != nil {
+		t.Fatal(err)
+	}
+
+	a := New(Config{Checkpoints: ckpt}, nil)
+	relID := "release-with-old-topics-checkpoints"
+	plan := &loadPlan{
+		Release: &Release{ID: relID},
+		Works:   []ingest.Entry{{URL: "works-file"}},
+		Topics:  []ingest.Entry{{URL: "topics-file"}},
+	}
+	if err := a.verifyTopicsMarker(ctx, relID); !errors.Is(err, pipeline.ErrCorpusIncomplete) {
+		t.Fatalf("missing marker error = %v, want corpus_incomplete", err)
+	}
+
+	files, skipped, err := a.corpusFiles(ctx, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].Entity != ingest.EntityTopics || skipped != 1 {
+		t.Fatalf("files=%+v skipped=%d, want Topics replay and one skipped Works file", files, skipped)
+	}
+
+	if err := ckpt.MarkDone(ctx, ingest.TopicsMarkerEntity, relID); err != nil {
+		t.Fatal(err)
+	}
+	files, skipped, err = a.corpusFiles(ctx, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 || skipped != 2 {
+		t.Fatalf("files=%+v skipped=%d, want nothing to read after the marker", files, skipped)
+	}
+	if err := a.verifyTopicsMarker(ctx, relID); err != nil {
+		t.Fatalf("marker must be confirmed: %v", err)
 	}
 }
