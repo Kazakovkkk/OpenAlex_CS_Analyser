@@ -18,6 +18,7 @@ RUNTIME = Path("/workspace/runtime")
 LOCAL_SECRETS = ".local-passwords.json"
 LOCAL_ACCESS = ".local-access.sql"
 REMOTE_DEFAULT_PASSWORD = "OPENALEX_DEFAULT_REMOTE_READER_PASSWORD"
+REMOTE_READER_BINDING = "CLICKHOUSE_REPORT_READER_GEO_PASSWORD"
 SHUTDOWN_EXIT_CODE = 20
 CONNECTION_FIELDS = ("host", "port", "secure", "database", "reader_user")
 LOCAL_PASSWORDS = {
@@ -156,9 +157,7 @@ def prepare(config_dir: Path, runtime: Path, volume_exists: bool, environ) -> No
         "clickhouse", 9000, "openalex", False
     )
     values = {role: (stored[role] if use_local else environ.get(name, "")) for role, name in role_bindings.items() if name}
-    remote = read_toml(ROOT / "config/presets/remote.toml")["clickhouse"]
-    if (role_bindings["reader"] and not values.get("reader") and remote.get("host") != "clickhouse.example.com"
-            and all(ch.get(key) == remote.get(key) for key in CONNECTION_FIELDS)):
+    if role_bindings["reader"] == REMOTE_READER_BINDING and not values.get("reader"):
         values["reader"] = environ.get(REMOTE_DEFAULT_PASSWORD, "")
     services["tui"] = {"environment": compose_environment({
         role_bindings[role]: values[role] for role in ("reader", "python") if values.get(role)

@@ -16,21 +16,9 @@ CGO_ENABLED=0 go build -o bin/etl ./cmd/etl
 Рабочий конфиг обязателен. Без `--config` процессы не запускаются; диагностический
 `NoopSink` включается только явным `--dry-run` или в тестах.
 
-```toml
-[clickhouse]
-host = "clickhouse"
-port = 9000
-database = "openalex"
-secure = false
-pipeline_writer_user = "pipeline_writer"
-
-[go_etl]
-base_url = "http://go-etl:8081"
-etl_writer_user = "etl_writer"
-etl_writer_password_env = "CLICKHOUSE_ETL_WRITER_PASSWORD"
-go_pipeline_writer_password_env = "CLICKHOUSE_GO_WRITER_PASSWORD"
-# test_target = true   # разрешает ограниченным прогонам писать в эту базу
-```
+Для отдельного запуска Go на локальном стенде скопируйте
+`config/app.example.toml` в `config/app.toml`. Для загрузки на VPS используйте
+`config/app.vps.geo.toml`. В дистрибутиве Compose передаёт Go общий рабочий TOML.
 
 Паролей в файле нет: только имена переменных. Значения приходят из окружения и
 никогда не попадают в ответы и журналы. Для VPS — нативный TCP с TLS и проверкой
@@ -183,4 +171,4 @@ docker image save -o dist/go-etl-2026.11.28.tar go-etl:2026.11.28
 | `internal/app` | release/plan, операции, сборка |
 ## Сборка Go-образа
 
-Из корня репозитория выполните `docker build -f go-etl/Dockerfile -t openalex/go-etl:dev .`. Общий [schema.sql](../schema.sql) находится в корне репозитория.
+Из корня репозитория выполните `docker build -t openalex/go-etl:dev go-etl`. Общий [schema.sql](../schema.sql) находится в корне репозитория.

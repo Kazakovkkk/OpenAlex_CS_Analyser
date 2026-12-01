@@ -1,1 +1,2 @@
-/py-analysis/launch.sh text eol=lf
+/distribution/launch.sh text eol=lf
+/distribution/launch.bat text eol=crlf

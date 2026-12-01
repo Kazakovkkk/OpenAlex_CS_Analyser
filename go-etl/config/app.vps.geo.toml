@@ -4,10 +4,8 @@ port = 9440
 database = "openalex_geo"
 secure = true
 pipeline_writer_user = "pipeline_writer_geo"
-python_pipeline_writer_password_env = "CLICKHOUSE_PYTHON_WRITER_GEO_PASSWORD"
 
 [go_etl]
-base_url = "http://127.0.0.1:8081"
 etl_writer_user = "etl_writer_geo"
 etl_writer_password_env = "CLICKHOUSE_ETL_WRITER_GEO_PASSWORD"
 go_pipeline_writer_password_env = "CLICKHOUSE_GO_WRITER_GEO_PASSWORD"

@@ -1,10 +1,7 @@
 **
-!schema.sql
-!go-etl/
-!go-etl/go.mod
-!go-etl/go.sum
-!go-etl/cmd/
-!go-etl/cmd/**
-!go-etl/internal/
-!go-etl/internal/**
-!go-etl/schema_loadtest.sql
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!internal/
+!internal/**

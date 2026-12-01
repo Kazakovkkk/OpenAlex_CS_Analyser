@@ -105,6 +105,9 @@ func StreamWorksFile(
 			}
 			res.MatchedRows += batchMatched
 			res.RejectedRows += batchRejected
+			if opts.Metrics != nil {
+				opts.Metrics.AddMatched(batchMatched)
+			}
 		}
 
 		if errors.Is(readErr, io.EOF) {

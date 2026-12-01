@@ -1,17 +1,14 @@
-[compose]
-# Запуск локальных контейнеров. Для внешнего ClickHouse отключите start_clickhouse.
-start_clickhouse = true
-start_go_etl = true
+# Прямой запуск Python. Скопируйте в config/app.toml и задайте пароли в окружении.
+# Адрес ClickHouse ниже соответствует compose.dev.yaml.
 
 [actions]
-download_data = true
+download_data = false
 refresh_analysis = true
-offer_shutdown_on_exit = true
 
 [clickhouse]
 # Хост и порт нативного протокола. Для удалённого сервера с TLS задайте secure = true.
-host = "clickhouse"
-port = 9000
+host = "127.0.0.1"
+port = 19000
 database = "openalex"
 secure = false
 # Путь к своему сертификату CA. Пустое значение использует системное хранилище.
@@ -26,13 +23,10 @@ pipeline_writer_user = "pipeline_writer"
 python_pipeline_writer_password_env = "CLICKHOUSE_PYTHON_WRITER_PASSWORD"
 
 [go_etl]
-# Адрес HTTP-сервиса, доступный из TUI. Тайм-ауты в секундах, по умолчанию 3 и 1.
-base_url = "http://go-etl:8081"
+# Для управления уже запущенным Go задайте его HTTP-адрес и actions.download_data = true.
+base_url = ""
 timeout_seconds = ""
 poll_seconds = ""
-etl_writer_user = "etl_writer"
-etl_writer_password_env = "CLICKHOUSE_ETL_WRITER_PASSWORD"
-go_pipeline_writer_password_env = "CLICKHOUSE_GO_WRITER_PASSWORD"
 
 [kleinberg]
 # Пустые параметры используют s = 1.5 и gamma = 1.0.

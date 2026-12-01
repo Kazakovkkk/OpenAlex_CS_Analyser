@@ -1,13 +1,15 @@
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 
 WORKDIR /src
 
-COPY go-etl/go.mod go-etl/go.sum ./
+COPY go.mod go.sum ./
 RUN go mod download
 
-COPY go-etl/cmd ./cmd
-COPY go-etl/internal ./internal
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/etl ./cmd/etl
+COPY cmd ./cmd
+COPY internal ./internal
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/etl ./cmd/etl
 
 FROM alpine:3.22 AS runtime
 
@@ -17,7 +19,6 @@ RUN apk add --no-cache ca-certificates tzdata \
 
 WORKDIR /app
 COPY --from=build /out/etl /usr/local/bin/etl
-COPY schema.sql go-etl/schema_loadtest.sql /app/
 
 USER etl
 

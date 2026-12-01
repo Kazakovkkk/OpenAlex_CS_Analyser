@@ -33,15 +33,17 @@ def archive_identities(archive: Path, tag: str, platform: str) -> set[str]:
 
         identities = {config_id}
         if "index.json" in saved.getnames():
-            os_name, architecture = platform.split("/")
             for descriptor in json.loads(read("index.json"))["manifests"]:
                 address = descriptor.get("digest", "")
                 target = descriptor.get("platform") or {}
-                if target.get("os") == os_name and target.get("architecture") == architecture and IMAGE_ID.fullmatch(address):
-                    manifest = read("blobs/sha256/" + address.split(":", 1)[1])
-                    if (f"sha256:{hashlib.sha256(manifest).hexdigest()}" == address
-                            and json.loads(manifest).get("config", {}).get("digest") == config_id):
-                        identities.add(address)
+                if target and f"{target.get('os')}/{target.get('architecture')}" != platform:
+                    continue
+                if not IMAGE_ID.fullmatch(address):
+                    continue
+                manifest = read("blobs/sha256/" + address.split(":", 1)[1])
+                if (f"sha256:{hashlib.sha256(manifest).hexdigest()}" == address
+                        and json.loads(manifest).get("config", {}).get("digest") == config_id):
+                    identities.add(address)
         return identities
 
 

@@ -1,4 +1,11 @@
-﻿$ErrorActionPreference = 'Stop'
+@echo off
+setlocal
+set "OPENALEX_LAUNCH_ROOT=%~dp0."
+set "OPENALEX_LAUNCH_SELF=%~f0"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$source = [IO.File]::ReadAllText($env:OPENALEX_LAUNCH_SELF); $marker = [regex]::Match($source, '(?m)^:__OPENALEX_POWERSHELL__\r?$'); if (-not $marker.Success) { exit 2 }; & ([ScriptBlock]::Create($source.Substring($marker.Index + $marker.Length)))"
+exit /b %errorlevel%
+:__OPENALEX_POWERSHELL__
+$ErrorActionPreference = 'Stop'
 $root = if ($env:OPENALEX_LAUNCH_ROOT) {
     [IO.Path]::GetFullPath($env:OPENALEX_LAUNCH_ROOT)
 } else {

@@ -112,19 +112,22 @@ class Job:
         def show(item) -> str:
             return "недоступно" if item is None else str(item)
 
-        current = value("current_item", "current_key", "current_object", "current_file")
-        elapsed = value("elapsed_seconds", "duration_seconds")
+        elapsed = value("elapsed_sec", "elapsed_seconds", "duration_seconds")
         if elapsed is None:
             start = parse_timestamp(value("started_at"))
             finish = parse_timestamp(value("finished_at", "completed_at"))
             if start and (finish or self.state == "running"):
                 elapsed = max(0, int(((finish or datetime.now(timezone.utc)) - start).total_seconds()))
-        speed = value("records_per_second", "records_per_sec", "speed")
+        speed = value("scan_rps", "records_per_second", "records_per_sec", "speed")
         scanned = value("scanned_records")
         if speed is None and isinstance(scanned, (int, float)) and isinstance(elapsed, (int, float)) and elapsed > 0:
-            speed = round(scanned / elapsed, 2)
+            speed = scanned / elapsed
+        if isinstance(elapsed, float):
+            elapsed = round(elapsed, 1)
+        if isinstance(speed, float):
+            speed = round(speed, 2)
         details = [f"Задача {self.job_id}: {STATES[self.state]}",
-                   f"Текущий элемент: {show(current)} · Время, с: {show(elapsed)} · Скорость, записей/с: {show(speed)}"]
+                   f"С начала задачи, с: {show(elapsed)} · Средняя скорость чтения, записей/с: {show(speed)}"]
         details.append(" · ".join(f"{label}: {show(value(key))}" for key, label in COUNTERS.items()))
         return "\n".join(details)
 

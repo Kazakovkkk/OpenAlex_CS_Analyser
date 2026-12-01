@@ -509,8 +509,7 @@ class PreviewReportApp(ReportApp):
         for tick in range(20):
             elapsed = tick + 1
             job = Job("demo", "running", "preview", {
-                "current_item": "works/part-001.parquet",
-                "elapsed_seconds": elapsed, "scanned_records": elapsed * 1240,
+                "elapsed_sec": elapsed, "scan_rps": 1240, "scanned_records": elapsed * 1240,
                 "matched_records": elapsed * 132, "written_records": elapsed * 118,
                 "dedup_dropped": elapsed * 10, "rejected_records": elapsed * 4,
                 "bytes_read": elapsed * 921600,

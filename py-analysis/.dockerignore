@@ -5,7 +5,4 @@
 !openalex_report/**
 !sql/
 !sql/**
-!config/
-!config/presets/
-!config/presets/remote.toml
 **/__pycache__/

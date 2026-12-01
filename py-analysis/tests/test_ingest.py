@@ -107,12 +107,24 @@ class GoIngestTests(unittest.TestCase):
                 started_at="2026-10-14T10:00:00.1Z", finished_at="2026-10-14T10:00:05.123456789Z")),
         ], metadata)
         self.assertIn("завершена", result)
-        self.assertIn("Время, с: 5", result)
-        self.assertIn("file.parquet", messages[1])
-        self.assertIn("Скорость, записей/с: 10.0", messages[1])
+        self.assertIn("С начала задачи, с: 5", result)
+        self.assertNotIn("file.parquet", messages[1])
+        self.assertIn("Средняя скорость чтения, записей/с: 10.0", messages[1])
         self.assertIn("Дубликаты: 0", messages[1])
         self.assertIn("Некорректные: недоступно", messages[1])
         metadata.assert_called_once()
+
+    def test_progress_uses_elapsed_and_scan_rate_from_go(self):
+        result, messages = self.track([
+            ("POST", START, 202, job()),
+            ("GET", OLD_JOB, 200, job(elapsed_sec=5.123, scan_rps=234.567, current_rps=20,
+                                       current_item="works/part-001.parquet")),
+            ("GET", OLD_JOB, 200, job("completed", elapsed_sec=6.0, scan_rps=200)),
+        ])
+        self.assertIn("С начала задачи, с: 5.1", messages[1])
+        self.assertIn("Средняя скорость чтения, записей/с: 234.57", messages[1])
+        self.assertNotIn("Текущий элемент", messages[1])
+        self.assertIn("С начала задачи, с: 6.0", result)
 
     def test_conflict_attaches_to_active_job(self):
         result, _ = self.track([

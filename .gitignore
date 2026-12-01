@@ -20,15 +20,19 @@ tmp/
 .DS_Store
 .idea/
 .vscode/
+*.txt
+!/py-analysis/requirements.txt
+*.md
+!README.md
+
 docs/
 logs/
 dist/
-*_out.txt
-**/internal/adapters/s3/*.txt
 **/config/app.vps.toml
+/config/app.toml
+/go-etl/config/app.toml
 
 # Python analysis local files
-!/py-analysis/requirements.txt
 /py-analysis/.venv/
 __pycache__/
 .pytest_cache/
@@ -44,6 +48,12 @@ __pycache__/
 /py-analysis/.launch-*/
 /py-analysis/results/
 /py-analysis/images/
-/py-analysis/dist/
-*.txt
-!/py-analysis/requirements.txt
+
+# Distribution local files
+/distribution/config/app.toml
+/distribution/config/app.toml.old
+/distribution/config/.local-passwords.json
+/distribution/config/.local-access.sql
+/distribution/.launch-*/
+/distribution/results/
+/distribution/images/

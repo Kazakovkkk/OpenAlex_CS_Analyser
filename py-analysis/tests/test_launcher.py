@@ -11,6 +11,9 @@ from openalex_report.services import clickhouse_client
 from openalex_report.launcher import LOCAL_ACCESS, LOCAL_SECRETS, apply_preset, plan, prepare
 
 
+DISTRIBUTION_PRESETS = COMPONENT_ROOT.parent / "distribution" / "config" / "presets"
+
+
 def development_settings():
     settings = read_settings(COMPONENT_ROOT / "config" / "presets" / "development.toml", {
         "CLICKHOUSE_REPORT_READER_PASSWORD": "openalex-local-reader",
@@ -28,7 +31,7 @@ class LauncherTests(unittest.TestCase):
         self.config = self.root / "config"
         self.runtime = self.root / "runtime"
         self.runtime.mkdir()
-        shutil.copytree(COMPONENT_ROOT / "config" / "presets", self.config / "presets")
+        shutil.copytree(DISTRIBUTION_PRESETS, self.config / "presets")
         self.current = self.config / "app.toml"
 
     def override(self):
@@ -72,7 +75,7 @@ class LauncherTests(unittest.TestCase):
             prepare(self.config, self.runtime, True, environ)
         self.assertFalse((self.config / LOCAL_SECRETS).exists())
 
-    def test_remote_fallback_requires_exact_shipped_identity_and_respects_user_password(self):
+    def test_remote_fallback_uses_only_the_shipped_binding_and_respects_user_password(self):
         plan(self.config, self.runtime, "remote", str(self.root))
         original = self.current.read_text(encoding="utf-8")
         key = "CLICKHOUSE_REPORT_READER_GEO_PASSWORD"
@@ -82,19 +85,11 @@ class LauncherTests(unittest.TestCase):
         prepare(self.config, self.runtime, False, {**defaults, key: "user-value"})
         self.assertEqual(self.override(), {"tui": {"environment": {key: "user-value"}}})
 
-        for before, after in (
-            ("168.113.253.42", "project.test"), ("port = 9440", "port = 9441"),
-            ("secure = true", "secure = false"), ('database = "openalex_geo"', 'database = "another"'),
-            ('reader_user = "report_reader_geo"', 'reader_user = "other"'),
-        ):
-            with self.subTest(field=before):
-                self.current.write_text(original.replace(before, after), encoding="utf-8")
-                plan(self.config, self.runtime, "current", str(self.root))
-                prepare(self.config, self.runtime, False, defaults)
-                self.assertEqual(self.override(), {"tui": {"environment": {}}})
-
-        self.current.write_text(original.replace(key, "CUSTOM_READER"), encoding="utf-8")
+        custom = original.replace("168.113.253.42", "project.test").replace(key, "CUSTOM_READER")
+        self.current.write_text(custom, encoding="utf-8")
         plan(self.config, self.runtime, "current", str(self.root))
+        prepare(self.config, self.runtime, False, defaults)
+        self.assertEqual(self.override(), {"tui": {"environment": {}}})
         prepare(self.config, self.runtime, False, {**defaults, "CUSTOM_READER": "custom-value"})
         self.assertEqual(self.override(), {"tui": {"environment": {"CUSTOM_READER": "custom-value"}}})
         self.assertEqual(read_settings(self.current, {"CUSTOM_READER": "custom-value"})["clickhouse"]["reader"],
@@ -139,21 +134,27 @@ class LauncherTests(unittest.TestCase):
         })
 
     def test_templates_share_keys_and_empty_parameters_are_normalized(self):
-        profiles = [self.config / "presets" / f"{name}.toml" for name in ("local", "remote", "development")]
+        profiles = [self.config / "presets" / f"{name}.toml" for name in ("local", "remote")]
+        development = COMPONENT_ROOT / "config" / "presets" / "development.toml"
         example = COMPONENT_ROOT / "config" / "app.toml.example"
-        self.assertEqual(example.read_bytes(), profiles[0].read_bytes())
-        example_fields = tomllib.loads(example.read_text(encoding="utf-8"))
-        for profile in [*profiles, example]:
+        local = tomllib.loads(profiles[0].read_text(encoding="utf-8"))
+        local_fields = {section: set(fields) for section, fields in local.items()}
+        for profile in profiles:
             with self.subTest(profile=profile.name):
                 document = tomllib.loads(profile.read_text(encoding="utf-8"))
-                self.assertEqual({section: set(fields) for section, fields in document.items()},
-                                 {section: set(fields) for section, fields in example_fields.items()})
+                self.assertEqual({section: set(fields) for section, fields in document.items()}, local_fields)
+        for profile in [*profiles, development, example]:
+            with self.subTest(profile=profile.name):
                 settings = read_settings(profile, {})
                 clickhouse = settings["clickhouse"]
                 self.assertEqual((clickhouse["timeout_seconds"], clickhouse["query_timeout_seconds"]), (3, 300))
                 self.assertIsNone(clickhouse["ca_certs"])
                 self.assertEqual((settings["go"]["timeout_seconds"], settings["go"]["poll_seconds"]), (3, 1.0))
                 self.assertEqual(settings["kleinberg"], {"s": 1.5, "gamma": 1.0})
+        standalone = read_settings(example, {})
+        self.assertFalse(any(standalone["compose"].values()))
+        self.assertFalse(standalone["actions"]["download_data"])
+        self.assertTrue(standalone["actions"]["refresh_analysis"])
 
     def test_invalid_parameters_are_rejected_with_safe_field_names(self):
         for snippet, field in (

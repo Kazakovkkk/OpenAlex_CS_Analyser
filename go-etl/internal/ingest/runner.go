@@ -114,6 +114,11 @@ func RunWriterJob(ctx context.Context, opts WriterJobOptions) (Result, error) {
 			workerRes.RejectedByReason[reason] += n
 		}
 		mu.Unlock()
+		if opts.Metrics != nil {
+			for reason, n := range r.RejectedByReason {
+				opts.Metrics.AddRejectedN(reason, n)
+			}
+		}
 	}
 	recordFailure := func(url string, err error) {
 		mu.Lock()
@@ -169,12 +174,6 @@ func RunWriterJob(ctx context.Context, opts WriterJobOptions) (Result, error) {
 	res.FilesSkipped = out.result.FilesSkipped
 	res.Stopped = ctx.Err() != nil && out.err == nil
 	res.Elapsed = time.Since(started)
-	if opts.Metrics != nil {
-		for reason, n := range stats.RejectedByReason {
-			opts.Metrics.AddRejectedN(reason, n)
-		}
-	}
-
 	if out.err != nil {
 		return res, out.err
 	}

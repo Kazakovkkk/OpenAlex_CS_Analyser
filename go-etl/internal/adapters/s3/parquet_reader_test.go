@@ -179,6 +179,26 @@ func TestProcessWorksFileFullGetAndRangeParity(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("stream reports matched works", func(t *testing.T) {
+		pool := sink.NewWorksBatchPool(4, 16)
+		opts := DefaultParquetReadOptions()
+		opts.Mode = ReadModeFullGet
+		opts.BatchSize = 4
+		opts.Metrics = metrics.NewJobMetrics()
+		res, err := StreamWorksFile(context.Background(), client, entry, normalizer.NewNormalizer(nil), pool, opts,
+			func(_ context.Context, batch *sink.WorksBatch) error {
+				pool.Put(batch)
+				return nil
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := opts.Metrics.Snapshot()
+		if res.MatchedRows != 7 || snapshot.MatchedRecords != res.MatchedRows {
+			t.Fatalf("stream matched %d, HTTP metrics report %d, want 7 in both", res.MatchedRows, snapshot.MatchedRecords)
+		}
+	})
 }
 
 func TestProcessDimensionsFiles(t *testing.T) {

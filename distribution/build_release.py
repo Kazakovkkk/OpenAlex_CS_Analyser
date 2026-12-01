@@ -13,16 +13,6 @@ ROOT = Path(__file__).resolve().parent
 ROLES = ("python", "go-etl", "clickhouse")
 READER_ENV = "OPENALEX_DEFAULT_REMOTE_READER_PASSWORD"
 
-BAT = r"""@echo off
-setlocal
-set "OPENALEX_LAUNCH_ROOT=%~dp0."
-set "OPENALEX_LAUNCH_SELF=%~f0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$source = [IO.File]::ReadAllText($env:OPENALEX_LAUNCH_SELF); $marker = [regex]::Match($source, '(?m)^:__OPENALEX_POWERSHELL__\r?$'); if (-not $marker.Success) { exit 2 }; & ([ScriptBlock]::Create($source.Substring($marker.Index + $marker.Length)))"
-exit /b %errorlevel%
-:__OPENALEX_POWERSHELL__
-"""
-
-
 def checked_image(directory: Path, role: str) -> tuple[Path, Path]:
     ref = directory / f"{role}.ref"
     fields = ref.read_text(encoding="ascii").split()
@@ -39,7 +29,7 @@ def checked_image(directory: Path, role: str) -> tuple[Path, Path]:
 
 def launcher_text(password: str) -> tuple[str, str]:
     shell = (ROOT / "launch.sh").read_text(encoding="utf-8")
-    powershell = (ROOT / "launch.ps1").read_text(encoding="utf-8-sig")
+    bat = (ROOT / "launch.bat").read_text(encoding="utf-8")
     if password:
         if any(char in password for char in "\r\n\0"):
             raise ValueError("Пароль чтения должен занимать одну строку.")
@@ -47,11 +37,11 @@ def launcher_text(password: str) -> tuple[str, str]:
         powershell_default = password.replace("'", "''")
         shell_placeholder = f': "${{{READER_ENV}:=}}"'
         powershell_placeholder = f"$env:{READER_ENV} = ''"
-        if shell.count(shell_placeholder) != 1 or powershell.count(powershell_placeholder) != 1:
+        if shell.count(shell_placeholder) != 1 or bat.count(powershell_placeholder) != 1:
             raise ValueError("В лаунчерах не найдено место для штатного пароля чтения.")
         shell = shell.replace(shell_placeholder, shell_default, 1)
-        powershell = powershell.replace(powershell_placeholder, f"$env:{READER_ENV} = '{powershell_default}'", 1)
-    return shell, BAT + powershell
+        bat = bat.replace(powershell_placeholder, f"$env:{READER_ENV} = '{powershell_default}'", 1)
+    return shell, bat
 
 
 def package_readme(platforms: list[str], local_check: bool, has_reader: bool) -> str:

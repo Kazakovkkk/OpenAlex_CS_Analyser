@@ -6,5 +6,4 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY openalex_report ./openalex_report
 COPY sql ./sql
-COPY config/presets/remote.toml ./config/presets/remote.toml
 CMD ["python", "-m", "openalex_report"]

@@ -61,7 +61,6 @@ Go-пароль не читает `works`/`dim_topics`, но читает `pipel
 cd go-etl
 export CLICKHOUSE_ETL_WRITER_GEO_PASSWORD='...'
 export CLICKHOUSE_GO_WRITER_GEO_PASSWORD='...'
-export CLICKHOUSE_PYTHON_WRITER_GEO_PASSWORD='...'
 
 go run ./cmd/etl ingest \
   --config config/app.vps.geo.toml \
@@ -83,7 +82,8 @@ clickhouse-client --multiquery --queries-file go-etl/sql/openalex_geo/acceptance
 ## Python
 
 Скопировать `py-analysis/config/app.geo.toml` в рабочий
-`py-analysis/config/app.toml` и задать те же четыре переменные окружения.
+`py-analysis/config/app.toml` и задать `CLICKHOUSE_PYTHON_WRITER_GEO_PASSWORD`
+и `CLICKHOUSE_REPORT_READER_GEO_PASSWORD`.
 Конфиг указывает `database = "openalex_geo"`, порт `9440`, `secure = true`.
 Python-разработчик пересчитывает задачи 4–6 и проверяет HTML после получения
 даты снимка, `data_version` и подтверждения `idle`.
