@@ -1,4 +1,4 @@
-from math import inf, isfinite, lgamma, log, log1p
+from math import inf, isfinite, log, log1p
 
 
 def validate_parameters(s: float, gamma: float) -> None:
@@ -6,7 +6,7 @@ def validate_parameters(s: float, gamma: float) -> None:
         raise ValueError("Параметры Клейнберга должны удовлетворять s > 1 и gamma ≥ 0")
 
 
-def burst_states(observations: list[tuple[int, int]], p0: float, s: float, gamma: float) -> list[int]:
+def burst_states(observations: list[tuple[float, float]], p0: float, s: float, gamma: float) -> list[int]:
     """Find the lowest-cost state per observation, starting at the background level."""
     if not observations or p0 in (0, 1):
         return [0] * len(observations)
@@ -21,7 +21,6 @@ def burst_states(observations: list[tuple[int, int]], p0: float, s: float, gamma
     backtrack = []
     for count, successes in observations:
         failures = count - successes
-        log_combinations = lgamma(count + 1) - lgamma(successes + 1) - lgamma(failures + 1)
         # Moving down is free. Moving up adds the same penalty for each level crossed.
         best_from_above = [0] * len(levels)
         above = levels[-1]
@@ -41,7 +40,8 @@ def burst_states(observations: list[tuple[int, int]], p0: float, s: float, gamma
             if probability == 1:
                 likelihood_cost = inf if failures else 0.0
             else:
-                likelihood_cost = -(log_combinations + successes * log(probability) + failures * log1p(-probability))
+                # The binomial coefficient is constant across states for each observation.
+                likelihood_cost = -(successes * log(probability) + failures * log1p(-probability))
             next_costs.append(transition + likelihood_cost)
             predecessors.append(previous)
         costs = next_costs

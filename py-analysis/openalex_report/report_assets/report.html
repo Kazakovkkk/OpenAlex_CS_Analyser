@@ -113,72 +113,123 @@
           <h2>Кандидаты на устойчивый рост</h2>
           <span class="period-note" id="emergence-window"></span>
         </div>
+        <div class="toolbar" id="emergence-controls" hidden><label>Группа<select id="emergence-group">
+          <option value="candidates">Зарождающиеся темы</option>
+          <option value="returning">Возвращение интереса</option>
+        </select></label></div>
         <p class="note" id="emergence-summary"></p>
         <div class="table-scroll" id="emergence-table" role="region" aria-label="Список зарождающихся тем" tabindex="0" hidden>
           <table class="analysis-table">
             <thead><tr>
               <th scope="col"><button type="button" data-sort="name">Тема</button></th>
+              <th scope="col" aria-sort="ascending"><button type="button" data-sort="rank">Место</button></th>
               <th scope="col"><button type="button" data-sort="priorShare">Доля до</button></th>
               <th scope="col"><button type="button" data-sort="recentShare">Доля сейчас</button></th>
-              <th scope="col" aria-sort="descending"><button type="button" data-sort="increase">Прирост, п. п.</button></th>
+              <th scope="col"><button type="button" data-sort="increase">Прирост, п. п.</button></th>
               <th scope="col"><button type="button" data-sort="recentWeight">Вес сейчас</button></th>
               <th scope="col"><button type="button" data-sort="growingQuarters">Кварталов роста</button></th>
+              <th scope="col"><button type="button" data-sort="freshness">Свежесть</button></th>
+              <th scope="col">Активные организации</th>
             </tr></thead>
             <tbody id="emergence-rows"></tbody>
           </table>
         </div>
       </article>
+      <article class="panel emergence-detail" id="emergence-detail" hidden>
+        <h2 id="emergence-topic-title" aria-live="polite"></h2>
+        <dl id="emergence-signals"></dl>
+        <div class="chart" id="emergence-chart"></div>
+        <ul class="legend">
+          <li><span class="legend-mark band" aria-hidden="true"></span>Окно отбора</li>
+          <li><span class="emergence-point" aria-hidden="true"></span>Доля выше того же квартала годом ранее</li>
+        </ul>
+      </article>
     </section>
 
     <section id="validation" role="tabpanel" aria-labelledby="validation-tab" hidden>
-      <div class="toolbar"><label>Год отбора<select id="validation-year"></select></label></div>
-      <article class="panel">
-        <h2>Удержание роста в следующие два года</h2>
-        <p class="note" id="validation-summary" aria-live="polite"></p>
-        <p class="note" id="validation-baseline" hidden></p>
-        <p class="note">Все годы рассчитаны по снимку в шапке отчёта. Рост считается устойчивым, если в каждом из двух следующих лет доля темы выше, чем за год до отбора.</p>
-        <div class="table-scroll" id="validation-table" role="region" aria-label="Результаты проверки по темам" tabindex="0" hidden>
-          <table class="analysis-table">
-            <thead><tr><th scope="col">Тема</th><th scope="col" id="validation-prior">Доля до</th><th scope="col" id="validation-recent">Доля при отборе</th><th scope="col" id="validation-first">Первый год</th><th scope="col" id="validation-second">Второй год</th><th scope="col">Рост удержался</th></tr></thead>
-            <tbody id="validation-rows"></tbody>
-          </table>
+      <article class="panel validation-overview">
+        <div class="chart-header">
+          <h2>Подтвердившиеся темы по годам</h2>
+          <label id="validation-year-label" hidden>Год отбора <select id="validation-year"></select></label>
         </div>
-        <div class="validation-detail" id="validation-detail" hidden>
-          <h3 id="validation-chart-title"></h3>
-          <div class="chart" id="validation-chart"></div>
+        <p class="note" id="validation-total"></p>
+        <div class="validation-timeline" id="validation-timeline" hidden>
+          <button type="button" id="validation-earlier" aria-label="Предыдущие годы">←</button>
+          <div class="validation-years" id="validation-years" role="group" aria-label="Год отбора"></div>
+          <button type="button" id="validation-later" aria-label="Следующие годы">→</button>
         </div>
       </article>
+      <div class="validation-grid" id="validation-results" hidden>
+        <article class="panel">
+          <div class="chart-header"><h2 id="validation-title"></h2><p class="note" id="validation-swaps"></p></div>
+          <div id="validation-modes" role="group" aria-label="Вариант отбора">
+            <button type="button" value="candidates">С учётом организаций</button>
+            <button type="button" value="reference">Без учёта организаций</button>
+          </div>
+          <p class="note" id="validation-summary" aria-live="polite"></p>
+          <div class="table-scroll" id="validation-table" role="region" aria-label="Результаты проверки по темам" tabindex="0">
+            <table class="analysis-table">
+              <thead><tr><th scope="col">Тема</th><th scope="col">Место</th><th scope="col">Рост удержался</th></tr></thead>
+              <tbody id="validation-rows"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="panel" id="validation-detail" aria-labelledby="validation-chart-title">
+          <h2 id="validation-chart-title" aria-live="polite"></h2>
+          <p class="note" id="validation-verdict"></p>
+          <div class="chart" id="validation-chart"></div>
+          <ul class="legend">
+            <li><span class="legend-mark validation-share" aria-hidden="true"></span>Доля в CS</li>
+            <li><span class="legend-mark dashed validation-baseline" aria-hidden="true"></span>Доля до отбора</li>
+            <li><span class="legend-mark validation-cutoff" aria-hidden="true"></span>Год отбора</li>
+            <li><span class="legend-mark band" aria-hidden="true"></span>Годы проверки</li>
+          </ul>
+          <p class="note">Рост считается удержанным, если доля темы в каждом из двух следующих лет выше доли за год до отбора.</p>
+        </article>
+      </div>
     </section>
     <section id="geography" role="tabpanel" aria-labelledby="geography-tab" hidden>
       <div class="toolbar"><label>Тема<select id="geography-topic"></select></label></div>
-      <article class="panel">
-        <h2>Устойчивая активность по странам</h2>
-        <p class="note" id="geography-summary" aria-live="polite"></p>
-        <div id="geography-results" hidden>
+      <p class="note" id="geography-summary" aria-live="polite" hidden></p>
+      <div id="geography-results" hidden>
+        <article class="panel">
+          <h2 id="geography-no-arrivals" hidden>Подтверждённых входов пока нет</h2>
+          <dl id="geography-indicators"></dl>
+          <div id="geography-diffusion" hidden>
+            <div class="chart-header"><h2>Сколько стран вошло в тему</h2><span class="period-note" id="geography-range"></span></div>
+            <div class="chart" id="geography-chart"></div>
+          </div>
           <p class="note" id="geography-method"></p>
-          <div class="table-scroll geography-table" id="geography-countries" role="region" aria-label="Активность стран" tabindex="0" hidden>
+          <p class="note" id="geography-pending" hidden></p>
+          <details class="geography-details">
+            <summary>Покрытие данными об аффилиациях</summary>
+            <p class="note">Доля тематического веса, для которого известна хотя бы одна страна или организация.</p>
+            <div class="table-scroll geography-table geography-coverage" role="region" aria-label="Покрытие стран и организаций" tabindex="0">
+              <table class="analysis-table">
+                <thead><tr><th scope="col">Квартал</th><th scope="col">Общий вес темы</th><th scope="col">Со страной</th><th scope="col">С организацией</th></tr></thead>
+                <tbody id="geography-coverage-rows"></tbody>
+              </table>
+            </div>
+          </details>
+        </article>
+        <div class="geography-panels" id="geography-panels" hidden>
+          <article class="panel" id="geography-arrivals" hidden>
+            <h2>Страны по очередности входа</h2>
+            <p class="note">Задержка считается от первого наблюдаемого входа. Одновременные входы имеют одинаковую задержку.</p>
+            <div class="table-scroll geography-table" id="geography-countries" role="region" aria-label="Активность стран" tabindex="0" hidden>
             <table class="analysis-table">
-              <thead><tr><th scope="col">Страна</th><th scope="col">Первый квартал</th><th scope="col">Задержка, кварталы</th><th scope="col">Вес в двух кварталах</th><th scope="col">Статус</th></tr></thead>
+              <thead><tr><th scope="col">Страна</th><th scope="col">Квартал входа</th><th scope="col">Задержка</th><th scope="col">Вес в двух<br>кварталах</th></tr></thead>
               <tbody id="geography-country-rows"></tbody>
             </table>
-          </div>
-          <details class="geography-details" id="geography-organizations" hidden>
-            <summary id="geography-institution-title"></summary>
-            <p class="note">Вес каждой работы делится поровну между её уникальными организациями.</p>
-            <div class="table-scroll" role="region" aria-label="Вклад организаций" tabindex="0"><table class="analysis-table">
-              <thead><tr><th scope="col">Организация</th><th scope="col">Тематический вес</th></tr></thead>
-              <tbody id="geography-institution-rows"></tbody>
-            </table></div>
-          </details>
-          <details class="geography-details">
-            <summary>Покрытие по кварталам</summary>
-            <div class="table-scroll geography-table" role="region" aria-label="Покрытие стран и организаций" tabindex="0"><table class="analysis-table">
-              <thead><tr><th scope="col">Квартал</th><th scope="col">Общий вес темы</th><th scope="col">Со страной</th><th scope="col">С организацией</th></tr></thead>
-              <tbody id="geography-coverage-rows"></tbody>
-            </table></div>
-          </details>
+            </div>
+          </article>
+          <article class="panel" id="geography-organizations" hidden>
+            <h2>Организации раннего периода</h2>
+            <p class="note" id="geography-institution-title"></p>
+            <ol class="geography-bars" id="geography-bars"></ol>
+          </article>
         </div>
-      </article>
+      </div>
     </section>
   </main>
   <script type="application/json" id="report-data">$data</script>

@@ -149,8 +149,11 @@ try {
         }
     }
 
+    $hostZone = [TimeZoneInfo]::Local.Id
+    $hostOffset = [DateTimeOffset]::Now.ToString('zzz', [Globalization.CultureInfo]::InvariantCulture).Replace(':', '')
     $runArgs = @('run', '--rm', '--no-deps', '--env', "OPENALEX_MANAGED_GO=$managedGo",
-        '--env', "OPENALEX_MANAGED_CLICKHOUSE=$managedClickhouse", 'tui')
+        '--env', "OPENALEX_MANAGED_CLICKHOUSE=$managedClickhouse", '--env', "OPENALEX_HOST_TIMEZONE=$hostZone",
+        '--env', "OPENALEX_HOST_UTC_OFFSET=$hostOffset", 'tui')
     & docker @composeArgs @runArgs
     $status = $LASTEXITCODE
     if ($status -eq 20) {

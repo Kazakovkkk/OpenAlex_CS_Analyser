@@ -1,14 +1,13 @@
 ,
 period_entries AS
 (
-    SELECT year,
-        arrayJoin(if(quarter = 0, [toUInt8(0)], [toUInt8(0), quarter])) AS period_quarter,
-        arrayJoin(arrayPushFront(topic_weights, (toUInt32(0), 1.0))) AS contribution
-    FROM weighted_works
+    SELECT year, period_quarter, period_weight,
+        arrayJoin(arrayPushFront(topic_weights, (toUInt32(0), arraySum(entry -> entry.2, topic_weights)))) AS contribution
+    FROM works_by_period
 ),
 period_weights AS
 (
-    SELECT year, period_quarter, contribution.1 AS category, sum(contribution.2) AS weight
+    SELECT year, period_quarter, contribution.1 AS category, sum(contribution.2 * period_weight) AS weight
     FROM period_entries
     GROUP BY year, period_quarter, category
 )

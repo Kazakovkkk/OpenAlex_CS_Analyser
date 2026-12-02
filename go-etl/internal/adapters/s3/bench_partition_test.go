@@ -122,20 +122,18 @@ func benchPickPartitions(pqParts, jsonlParts map[string][]ManifestEntry, targets
 	return picked
 }
 
-// benchBaselineMBps measures raw single-stream throughput on the first partition
-// file (1 MiB range GET). S3 latency for individual objects varies a lot — we have
-// seen 30 s for a 2 MiB Full GET and 1.9 s for a 5 MiB one in the same minute — so
-// a benchmark that does not check the baseline can silently record network noise.
+const benchBaselineBytes = 32 << 20
+
+// benchBaselineMBps measures single-stream S3 throughput without Parquet decoding.
 func benchBaselineMBps(ctx context.Context, client *Client, entry ManifestEntry) (float64, error) {
 	bucket, key, err := ParseS3URL(entry.URL)
 	if err != nil {
 		return 0, err
 	}
 	ra := NewS3ReaderAt(ctx, client, bucket, key, entry.Meta.ContentLength, RangeOptions{
-		BufferSize:      0,
-		FooterCacheSize: 0,
+		AttemptTimeout: 90 * time.Second,
 	})
-	buf := make([]byte, 1<<20)
+	buf := make([]byte, benchBaselineBytes)
 	start := time.Now()
 	n, err := ra.ReadAt(buf, 0)
 	elapsed := time.Since(start)
@@ -357,11 +355,18 @@ func TestBenchPartitionPairedFormats(t *testing.T) {
 			minMBps = v
 		}
 	}
-	baselineMBps, baseErr := benchBaselineMBps(ctx, client, picked[0].parquet[0])
+	baselineFileIndex := slices.IndexFunc(pqManifest.Files, func(entry ManifestEntry) bool {
+		return entry.Meta.ContentLength >= benchBaselineBytes
+	})
+	if baselineFileIndex < 0 {
+		t.Fatalf("network baseline needs a Parquet file of at least %s", formatBytes(benchBaselineBytes))
+	}
+	baselineFile := pqManifest.Files[baselineFileIndex]
+	baselineMBps, baseErr := benchBaselineMBps(ctx, client, baselineFile)
 	if baseErr != nil {
 		t.Fatalf("network baseline probe: %v", baseErr)
 	}
-	t.Logf("network baseline: %.2f MB/s (1 MiB range GET on %s)", baselineMBps, picked[0].key)
+	t.Logf("network baseline: %.2f MB/s (%s range GET on %s)", baselineMBps, formatBytes(benchBaselineBytes), baselineFile.URL)
 	if minMBps > 0 && baselineMBps < minMBps {
 		t.Skipf("network baseline %.2f MB/s is below BENCH_PART_MIN_MBPS=%.2f; refusing to record noisy numbers",
 			baselineMBps, minMBps)

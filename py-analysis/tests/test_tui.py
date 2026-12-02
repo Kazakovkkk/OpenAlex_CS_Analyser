@@ -2,12 +2,14 @@ import asyncio
 import os
 import unittest
 from datetime import date, datetime, timezone
+from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
 from textual.widgets import Button, Static
 
 from openalex_report.__main__ import ActionDialog, PreviewReportApp, ReportApp
+from openalex_report.analysis import AnalysisSummary
 from openalex_report.cache import ReportCache, State, StateChanged
 from openalex_report.ingest import STOPPED, STOPPING
 from openalex_report.launcher import SHUTDOWN_EXIT_CODE
@@ -90,17 +92,17 @@ class AppWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_export_asks_again_if_metadata_changes_and_keeps_writer_unused(self):
         app = app_for()
+        cache = ReportCache(CURRENT_DATA, [], [], [], [])
+        destination = Path("/app/results/report-v1-2026-12-01_23-45-18.html")
         with patch.object(app, "preflight", side_effect=[READY, CURRENT_DATA]), \
                 patch("openalex_report.__main__.read_confirmed_cache", side_effect=[
-                    StateChanged, ReportCache(CURRENT_DATA, [], [], [], []),
+                    StateChanged, cache,
                 ]) as read, patch("openalex_report.__main__.refresh_analysis") as refresh, \
-                patch("openalex_report.__main__.write_report", return_value="example") as write, \
-                patch("openalex_report.__main__.REPORT_PATH") as path:
-            path.exists.return_value = True
+                patch("openalex_report.__main__.write_report", return_value=destination) as write:
             async with app.run_test(size=(100, 28)) as pilot:
                 await pilot.click("#report")
                 dialog = await dialog_ready(app, pilot)
-                self.assertIn("уже существует", dialog.message)
+                self.assertNotIn("уже существует", dialog.message)
                 self.assertTrue(await pilot.click("#dialog-accept"))
                 dialog = await dialog_ready(app, pilot, previous=dialog)
                 self.assertIn("Подтвердите создание отчёта заново", dialog.message)
@@ -109,26 +111,33 @@ class AppWorkflowTests(unittest.IsolatedAsyncioTestCase):
                 write.assert_not_called()
                 await pilot.click("#dialog-accept")
                 await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
+                created_at = write.call_args.kwargs["created_at"]
+                self.assertEqual(str(app.query_one("#report-status", Static).content),
+                                 f"Отчёт создан: results/{destination.name}\n"
+                                 f"Время создания — {created_at:%d.%m.%Y %H:%M:%S UTC%z}")
             self.assertEqual([call.args[1] for call in read.call_args_list], [READY, CURRENT_DATA])
-            self.assertTrue(write.call_args.kwargs["replace_existing"])
+            write.assert_called_once_with(cache, created_at=created_at)
             refresh.assert_not_called()
 
     async def test_refresh_cancel_and_confirm_lock_exit_without_writing_html(self):
         app = app_for(refresh=True)
         started, proceed = Event(), Event()
 
-        def refresh(*_, **options):
+        def refresh(_settings, _progress, rebuild, **options):
             options["set_rebuilding"](True)
             try:
                 started.set()
                 if not proceed.wait(5):
                     raise AssertionError("Rebuild was not released")
+                rebuild(None, READY)
                 return READY, READY._replace(revision=5)
             finally:
                 options["set_rebuilding"](False)
 
         with patch.object(app, "preflight", return_value=READY), \
                 patch("openalex_report.__main__.refresh_analysis", side_effect=refresh) as run, \
+                patch("openalex_report.__main__.rebuild_analysis", return_value=AnalysisSummary(28, 17)), \
+                patch("openalex_report.__main__.monotonic", side_effect=[100.0, 172.0]), \
                 patch("openalex_report.__main__.write_report") as write:
             async with app.run_test(size=(100, 28)) as pilot:
                 await pilot.click("#refresh")
@@ -153,7 +162,11 @@ class AppWorkflowTests(unittest.IsolatedAsyncioTestCase):
                     proceed.set()
                 await asyncio.wait_for(app.workers.wait_for_complete(), timeout=5)
                 self.assertFalse(app.query_one("#exit", Button).disabled)
-                self.assertIn("пересчитаны", str(app.query_one("#refresh-status", Static).content))
+                status = str(app.query_one("#refresh-status", Static).content)
+                self.assertIn("пересчитаны", status)
+                self.assertIn("Время пересчёта: 0:01:12", status)
+                self.assertIn("Тем и направлений проверено на всплески: 28", status)
+                self.assertIn("Всплесков до фильтров: 17", status)
             write.assert_not_called()
 
     async def test_restart_dialog_cancels_or_confirms_real_stub_request(self):

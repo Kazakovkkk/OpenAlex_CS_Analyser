@@ -3,8 +3,8 @@ from math import fsum
 from pathlib import Path
 from typing import NamedTuple
 
-from .cache import State, WriterSession
-from .emergence import current_candidates
+from .cache import ANALYSIS_PUBLICATION_INCREMENT, State, WriterSession
+from .emergence import MIN_ORGANIZATION_WEIGHT, current_candidates, historical_cutoffs
 from .kleinberg import burst_states, validate_parameters
 from .periods import PeriodGrid, Point, last_completed_quarter, period_grid, share_over, year_and_quarter
 
@@ -37,11 +37,16 @@ class Burst(NamedTuple):
         return (*self.key, *year_and_quarter(self.start), *year_and_quarter(self.end))
 
 
+class AnalysisSummary(NamedTuple):
+    series_count: int
+    burst_count: int
+
+
 def find_bursts(grid: PeriodGrid, s: float, gamma: float) -> tuple[list[tuple], list[Burst]]:
     validate_parameters(s, gamma)
     series = []
     bursts = []
-    total_cs = sum(grid.cs.values())
+    total_cs = fsum(grid.cs.values())
     if not total_cs:
         return series, bursts
 
@@ -49,8 +54,8 @@ def find_bursts(grid: PeriodGrid, s: float, gamma: float) -> tuple[list[tuple], 
         if fsum(grid.categories[kind, category_id].values()) < 30:
             continue
         observed = [point for point in grid.points((kind, category_id)) if point.cs]
-        observations = [(point.cs, round(point.weight)) for point in observed]
-        background = sum(successes for _, successes in observations) / total_cs
+        observations = [(point.cs, min(point.weight, point.cs)) for point in observed]
+        background = fsum(successes for _, successes in observations) / total_cs
         series.append((kind, category_id, background))
         states = burst_states(observations, background, s, gamma)
 
@@ -85,7 +90,19 @@ def read_sql(name: str) -> str:
     return (SQL_DIR / (name + ".sql")).read_text(encoding="utf-8")
 
 
-def rebuild_analysis(writer: WriterSession, state: State, *, s: float = 1.5, gamma: float = 1.0) -> None:
+def organization_windows(execute, grid: PeriodGrid, cutoffs: list[int]) -> list[tuple]:
+    windows = sorted((item.topic_id, end) for end in cutoffs for item in (current_candidates(grid, end) or []))
+    if not windows:
+        return []
+    bounds = sorted({end for _, end in windows})
+    return execute(read_sql("weighted_works") + read_sql("emergence_organizations"), {
+        "topic_ids": tuple(sorted({topic_id for topic_id, _ in windows})), "cutoffs": bounds,
+        "windows": tuple(windows), "first": bounds[0] - 7, "last": bounds[-1],
+        "min_weight": MIN_ORGANIZATION_WEIGHT,
+    })
+
+
+def rebuild_analysis(writer: WriterSession, state: State, *, s: float = 1.5, gamma: float = 1.0) -> AnalysisSummary:
     weighted_works = read_sql("weighted_works")
     writer.execute("INSERT INTO cache_period\n" + weighted_works + read_sql("period_topics"))
     writer.execute("INSERT INTO cache_period\n" + read_sql("period_subfields"))
@@ -97,15 +114,21 @@ def rebuild_analysis(writer: WriterSession, state: State, *, s: float = 1.5, gam
         {"last_quarter": last_quarter},
     )
     grid = period_grid(period_rows, quarterly_through=last_quarter)
-    candidates = current_candidates(grid, last_quarter - 1)
+    emergence_end = last_quarter - 1
+    organizations = organization_windows(writer.execute, grid, [*historical_cutoffs(grid, emergence_end), emergence_end])
+    if organizations:
+        writer.execute("INSERT INTO cache_emergence_organizations VALUES",
+                       [(state.revision + ANALYSIS_PUBLICATION_INCREMENT, *row) for row in organizations])
+    candidates = current_candidates(grid, emergence_end)
     if candidates:
         writer.execute("INSERT INTO cache_geography\n" + weighted_works + read_sql("geography"),
-                       {"last_quarter": last_quarter - 1, "topic_ids": tuple(item.topic_id for item in candidates)})
+                       {"last_quarter": emergence_end, "topic_ids": tuple(item.topic_id for item in candidates)})
     series, bursts = find_bursts(grid, s, gamma)
+    summary = AnalysisSummary(len(series), len(bursts))
     if series:
         writer.execute("INSERT INTO cache_task3_series VALUES", series)
     if not bursts:
-        return
+        return summary
 
     external = [{"name": "burst_bounds", "structure": BURST_BOUNDS, "data": [burst.bounds for burst in bursts]}]
     burst_works = weighted_works + read_sql("burst_works")
@@ -126,3 +149,4 @@ def rebuild_analysis(writer: WriterSession, state: State, *, s: float = 1.5, gam
         rows.append((*burst.bounds, *year_and_quarter(burst.peak), burst.peak_share, burst.peak_weight,
                      burst.pre_burst_share, hhi, venue_weight, coverage, median, known_weight, total_old))
     writer.execute("INSERT INTO cache_task3_bursts VALUES", rows)
+    return summary

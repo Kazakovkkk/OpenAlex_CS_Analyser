@@ -2,11 +2,11 @@ import argparse
 import asyncio
 import logging
 import os
-from datetime import date, datetime, timezone
-from functools import partial
+from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from queue import Empty, SimpleQueue
 from threading import Event
+from time import monotonic
 
 from clickhouse_driver.errors import Error, ServerException
 from textual import events, on, work
@@ -27,7 +27,8 @@ from .ingest import (
 )
 from .kleinberg import validate_parameters
 from .launcher import SHUTDOWN_EXIT_CODE
-from .report import REPORT_PATH, write_report
+from .report import write_report
+from .report_time import local_time
 from .services import clickhouse_client
 from .shutdown import ShutdownUnverified, active_for_shutdown, stop_for_shutdown
 
@@ -78,12 +79,16 @@ class ActionDialog(ModalScreen[bool | str]):
 def format_time(value: datetime | None) -> str:
     if value is None:
         return "нет сведений"
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone().strftime("%d.%m.%Y %H:%M UTC%z")
+    return local_time(value).strftime("%d.%m.%Y %H:%M UTC%z")
 
 
-def describe_report(state: State, replace_existing: bool) -> str:
+def format_elapsed(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.1f} с"
+    return str(timedelta(seconds=round(seconds)))
+
+
+def describe_report(state: State) -> str:
     lines = [f"Версия результатов — {state.analysis_data_version}",
              f"Дата расчёта — {format_time(state.analysis_completed_at)}"]
     if state.analysis_data_version == state.data_version:
@@ -91,8 +96,6 @@ def describe_report(state: State, replace_existing: bool) -> str:
     else:
         lines += ["Результаты устарели.", f"Текущая версия данных — {state.data_version}",
                   f"Последнее обновление данных — {format_time(state.data_updated_at)}"]
-    if replace_existing:
-        lines += ["", "Файл results/report.html уже существует. При создании нового отчёта он будет заменён."]
     return "\n".join(lines)
 
 
@@ -375,8 +378,7 @@ class ReportApp(App):
                     continue
                 return message
 
-            replace_existing = REPORT_PATH.exists()
-            message = describe_report(state, replace_existing)
+            message = describe_report(state)
             if changed:
                 message = "Сведения изменились. Подтвердите создание отчёта заново.\n\n" + message
             if not await self.push_screen_wait(ActionDialog(
@@ -391,24 +393,32 @@ class ReportApp(App):
                 continue
             if self.cancel_analysis.is_set():
                 break
-            self.set_status("report", "Запись results/report.html…")
+            self.set_status("report", "Запись отчёта в results/…")
+            created_at = local_time()
             try:
-                path = await asyncio.to_thread(write_report, cache, REPORT_PATH, replace_existing=replace_existing)
-            except FileExistsError as exc:
-                if REPORT_PATH.is_file():
-                    changed = True
-                    continue
-                return f"Не удалось записать results/report.html: {exc}"
+                path = await asyncio.to_thread(write_report, cache, created_at=created_at)
             except (OSError, ValueError) as exc:
-                return f"Не удалось записать results/report.html: {exc}"
-            return f"Отчёт создан: {path}"
+                return f"Не удалось записать отчёт в results/: {exc}"
+            return f"Отчёт создан: results/{path.name}\nВремя создания — {created_at:%d.%m.%Y %H:%M:%S UTC%z}"
         raise ReportCancelled
 
     async def refresh_workflow(self, progress) -> str:
         model = self.settings.get("kleinberg", {})
         s, gamma = float(model.get("s", 1.5)), float(model.get("gamma", 1.0))
         validate_parameters(s, gamma)
-        rebuild = partial(rebuild_analysis, s=s, gamma=gamma)
+        started = None
+        summary = None
+
+        def set_rebuilding(active: bool) -> None:
+            nonlocal started
+            if active:
+                started = monotonic()
+            self.call_from_thread(self.set_rebuilding, active)
+
+        def rebuild(writer, state: State) -> None:
+            nonlocal summary
+            summary = rebuild_analysis(writer, state, s=s, gamma=gamma)
+
         changed = False
         while not self.cancel_analysis.is_set():
             state = await asyncio.to_thread(self.preflight, progress)
@@ -432,7 +442,7 @@ class ReportApp(App):
                     refresh_analysis, self.settings["clickhouse"], progress, rebuild,
                     confirmed=confirmed, cancelled=self.cancel_analysis.is_set,
                     loading_status=self.loading_observer(),
-                    set_rebuilding=lambda active: self.call_from_thread(self.set_rebuilding, active),
+                    set_rebuilding=set_rebuilding,
                 )
             except StateChanged:
                 changed = True
@@ -442,11 +452,18 @@ class ReportApp(App):
             if before == after:
                 return f"Результаты анализа актуальны. Версия данных и результатов — {after.data_version}."
             if before.analysis_data_version == 0:
-                return f"Результаты анализа готовы для версии данных {after.data_version}."
-            if before.analysis_data_version == after.data_version:
-                return f"Результаты анализа пересчитаны для версии данных {after.data_version}."
-            return (f"Результаты анализа обновлены с версии данных {before.analysis_data_version} "
-                    f"до версии {after.data_version}.")
+                message = f"Результаты анализа готовы для версии данных {after.data_version}."
+            elif before.analysis_data_version == after.data_version:
+                message = f"Результаты анализа пересчитаны для версии данных {after.data_version}."
+            else:
+                message = (f"Результаты анализа обновлены с версии данных {before.analysis_data_version} "
+                           f"до версии {after.data_version}.")
+            if started is not None:
+                message += f"\nВремя пересчёта: {format_elapsed(monotonic() - started)}"
+            if summary is not None:
+                message += (f"\nТем и направлений проверено на всплески: {summary.series_count}"
+                            f"\nВсплесков до фильтров: {summary.burst_count}")
+            return message
         raise ReportCancelled
 
     @work
@@ -528,6 +545,7 @@ class PreviewReportApp(ReportApp):
         message = "Результаты анализа актуальны. Версия данных и результатов — 1. Пересчитать всё равно?"
         if not await self.push_screen_wait(ActionDialog(message, "Пересчитать", title="Пересчёт анализа")):
             return "Пересчёт отменён."
+        started = monotonic()
         self.set_rebuilding(True)
         try:
             for stage in ("Расчёт годовых показателей…", "Расчёт квартальных всплесков…", "Подготовка комплекта…"):
@@ -535,11 +553,11 @@ class PreviewReportApp(ReportApp):
                 await asyncio.sleep(1.5)
         finally:
             self.set_rebuilding(False)
-        return "Результаты анализа пересчитаны для версии данных 1."
+        return f"Результаты анализа пересчитаны для версии данных 1.\nВремя пересчёта: {format_elapsed(monotonic() - started)}"
 
     async def export_workflow(self, progress) -> str:
         confirmed = await self.push_screen_wait(ActionDialog(
-            describe_report(self.example, replace_existing=True), "Создать отчёт по версии 1", title="Экспорт отчёта",
+            describe_report(self.example), "Создать отчёт по версии 1", title="Экспорт отчёта",
         ))
         return ("Предпросмотр завершён. HTML создаётся в рабочем режиме."
                 if confirmed else "Создание отчёта отменено.")

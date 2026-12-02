@@ -123,6 +123,19 @@ CREATE TABLE IF NOT EXISTS cache_geography
 ENGINE = MergeTree()
 ORDER BY (topic_id, period, kind, code);
 
+CREATE TABLE IF NOT EXISTS cache_emergence_organizations
+(
+    build_revision UInt64,
+    topic_id UInt32,
+    cutoff UInt32,
+    prior_count UInt64,
+    recent_count UInt64,
+    prior_weight Float64,
+    recent_weight Float64
+)
+ENGINE = MergeTree()
+ORDER BY (build_revision, cutoff, topic_id);
+
 CREATE TABLE IF NOT EXISTS pipeline_state
 (
     id UInt8,

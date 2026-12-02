@@ -16,7 +16,7 @@ services:
           create_host_path: false
       - ./config/.local-access.sql:/docker-entrypoint-initdb.d/02-local-access.sql:ro
     healthcheck:
-      test: [CMD-SHELL, 'clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "SELECT count() FROM openalex.pipeline_state"']
+      test: [CMD-SHELL, 'clickhouse-client --host clickhouse --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "SELECT count() FROM openalex.pipeline_state"']
       interval: 3s
       timeout: 3s
       retries: 20

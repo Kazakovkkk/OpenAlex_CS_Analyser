@@ -1,11 +1,11 @@
 ,
 topic_works AS
 (
-    SELECT toUInt32(year) * 4 + quarter - 1 AS period_number,
-        source_id, source_type, fwci, has_fwci, topic.1 AS topic_id, topic.2 AS weight
-    FROM weighted_works
+    SELECT toUInt32(year) * 4 + period_quarter - 1 AS period_number,
+        source_id, source_type, fwci, has_fwci, topic.1 AS topic_id, topic.2 * period_weight AS weight
+    FROM works_by_period
     ARRAY JOIN topic_weights AS topic
-    WHERE quarter > 0
+    WHERE period_quarter > 0
 ),
 category_works AS
 (

@@ -27,7 +27,7 @@ def regression_works() -> list[tuple]:
             if (year, quarter) == (2021, 3):
                 continue
             month = 3 * quarter - 2
-            publication_date = year * 10000 + month * 100 + 1
+            publication_date = year * 10000 + month * 100 + 15
             old_burst = (year, quarter) in {(2021, 4), (2023, 1)}
             concentrated_burst = (year, quarter) == (2024, 2)
             fresh_burst = year == 2026 and quarter in (2, 3)

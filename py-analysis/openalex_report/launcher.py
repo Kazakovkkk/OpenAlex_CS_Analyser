@@ -67,7 +67,9 @@ def bindings(document: dict) -> dict[str, str]:
     chosen = [name for name in result.values() if name]
     if len(set(chosen)) != len(chosen):
         raise ValueError("Укажите разные переменные окружения для отдельных паролей ClickHouse.")
-    if {"OPENALEX_GO_IMAGE", REMOTE_DEFAULT_PASSWORD, "OPENALEX_MANAGED_GO", "OPENALEX_MANAGED_CLICKHOUSE"} & set(chosen):
+    reserved = {"OPENALEX_GO_IMAGE", REMOTE_DEFAULT_PASSWORD, "OPENALEX_MANAGED_GO", "OPENALEX_MANAGED_CLICKHOUSE",
+                "OPENALEX_HOST_TIMEZONE", "OPENALEX_HOST_UTC_OFFSET"}
+    if reserved.intersection(chosen):
         raise ValueError("Имя переменной с паролем совпадает со служебной переменной запуска.")
     return result
 

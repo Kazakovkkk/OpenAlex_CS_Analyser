@@ -186,7 +186,7 @@ class CacheProtocolTests(unittest.TestCase):
         reader = ScriptedClient((STATE_SQL, [approved]))
         writer = ScriptedClient((STATE_SQL, [approved]), CS_TOPICS_PRESENT,
                                 (GEOGRAPHY_SCHEMA_QUERIES[0], ServerException("Unknown identifier", code=47)))
-        with self.assertRaisesRegex(ValueError, "общую схему ClickHouse"):
+        with self.assertRaisesRegex(ValueError, "схему и права ClickHouse"):
             self.run_refresh(reader, writer, confirmed=State(*approved[1:]))
         self.assertFalse(writer.responses)
 

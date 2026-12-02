@@ -19,7 +19,7 @@ def last_completed_quarter(snapshot: date) -> int:
 
 class Point(NamedTuple):
     period: int
-    cs: int
+    cs: float
     weight: float
 
     @property
@@ -28,14 +28,14 @@ class Point(NamedTuple):
 
 
 def share_over(points: list[Point]) -> float:
-    total = sum(point.cs for point in points)
+    total = fsum(point.cs for point in points)
     return fsum(point.weight for point in points) / total if total else 0.0
 
 
 @dataclass
 class PeriodGrid:
     periods: range
-    cs: dict[int, int]
+    cs: dict[int, float]
     categories: dict[tuple[str, int], dict[int, float]]
 
     def points(self, category: tuple[str, int]) -> list[Point]:
@@ -56,7 +56,7 @@ def period_grid(rows: list[tuple], *, quarterly_through: int | None = None) -> P
             if not quarter or period > quarterly_through:
                 continue
         if kind == "cs":
-            cs[period] = int(weight)
+            cs[period] = weight
         else:
             categories.setdefault((kind, category_id), {})[period] = weight
 

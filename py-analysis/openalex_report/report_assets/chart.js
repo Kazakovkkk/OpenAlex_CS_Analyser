@@ -7,10 +7,11 @@ function element(tag, text, className) {
   return node;
 }
 
-function chartScale(values, percent) {
+function chartScale(values, percent, integer) {
   const maximum = values.reduce((largest, value) => Math.max(largest, value ?? 0), 0) || 1;
   const power = 10 ** Math.floor(Math.log10(maximum / 5));
-  const step = power * [1, 2, 2.5, 5, 10].find(unit => unit * power >= maximum / 5);
+  const interval = power * [1, 2, 2.5, 5, 10].find(unit => unit * power >= maximum / 5);
+  const step = integer ? Math.max(1, Math.ceil(interval)) : interval;
   const bound = Math.ceil(maximum / step) * step;
   return {bound: percent ? Math.min(100, bound) : bound, step};
 }
@@ -88,7 +89,7 @@ class LineChart {
     const bottom = height - 41;
     const periodWidth = (right - left) / spec.periods.length;
     const x = index => left + periodWidth * (index + 0.5);
-    const {bound, step} = chartScale(spec.lines.flatMap(line => line.values), spec.percent);
+    const {bound, step} = chartScale(spec.lines.flatMap(line => line.values), spec.percent, spec.integer);
     const y = value => bottom - (bottom - top) * value / bound;
     this.layout = {left, right, top, bottom, periodWidth, x, y};
 
@@ -126,7 +127,7 @@ class LineChart {
       ctx.fillRect(bandLeft, top, bandWidth, bottom - top);
       ctx.strokeStyle = "#b9a7df";
       ctx.strokeRect(bandLeft + 0.5, top + 0.5, Math.max(0, bandWidth - 1), bottom - top - 1);
-      this.addBand(band, bandLeft, bandWidth, top, bottom);
+      if (band.interactive !== false) this.addBand(band, bandLeft, bandWidth, top, bottom);
     }
 
     if (markedIndex >= 0) {
@@ -149,8 +150,10 @@ class LineChart {
       line.values.forEach((value, index) => {
         if (value === null) connected = false;
         else {
-          if (connected) ctx.lineTo(x(index), y(value));
-          else ctx.moveTo(x(index), y(value));
+          if (connected) {
+            if (line.step) ctx.lineTo(x(index), y(line.values[index - 1]));
+            ctx.lineTo(x(index), y(value));
+          } else ctx.moveTo(x(index), y(value));
           connected = true;
         }
       });
@@ -164,9 +167,11 @@ class LineChart {
       if (line.dashed) continue;
       line.values.forEach((value, index) => {
         const isolated = line.values[index - 1] == null && line.values[index + 1] == null;
-        if (value === null || (!isolated && line.values.length > 36 && (spec.percent || value !== 0))) return;
+        if (value === null || (line.step && !line.highlight?.[index]) ||
+            (!line.step && !isolated && line.values.length > 36 && (spec.percent || value !== 0))) return;
         ctx.beginPath();
-        ctx.arc(x(index), y(value), 2.6, 0, Math.PI * 2);
+        ctx.fillStyle = line.highlight?.[index] ? "#157c67" : line.color;
+        ctx.arc(x(index), y(value), line.highlight?.[index] ? 4.5 : 2.6, 0, Math.PI * 2);
         ctx.fill();
       });
     }

@@ -103,7 +103,7 @@ function renderAnnualChart() {
   const start = Number(byId("year-start").value);
   const end = Number(byId("year-end").value);
   const years = data.years.filter(year => year >= start && year <= end);
-  const title = isCS ? "Уникальные публикации CS" : asShare ? "Доля в корпусе CS" : "Взвешенный объём публикаций";
+  const title = isCS ? "Объём CS" : asShare ? "Доля в корпусе CS" : "Взвешенный объём публикаций";
   const categories = isCS ? [{name: "Computer Science", weights: data.annualCs}]
     : annualCategories(level).filter(category => annualSelected[level].has(category.id));
   const lines = categories.map((category, index) => ({
@@ -130,7 +130,7 @@ function renderAnnualChart() {
       const weight = line.weights[year] ?? 0;
       return {
         title: year + " · " + line.name,
-        rows: [[isCS ? "Уникальных работ" : "Вес категории", numeric(weight)],
+        rows: [[isCS ? "Общий вклад CS" : "Вес категории", numeric(weight)],
           ["Объём CS", numeric(cs)], ["Доля CS", fraction(cs ? weight / cs : null)]],
         note: year === data.partialYear ? "Неполный год." : undefined,
       };
@@ -281,7 +281,8 @@ function activate(tab) {
   }
   if (tab.id === "annual-tab") renderAnnualChart();
   if (tab.id === "growth-tab") renderGrowthChart();
-  if (tab.id === "validation-tab") renderValidationChart();
+  if (tab.id === "validation-tab") openValidationTab();
+  if (tab.id === "geography-tab") renderGeographyChart();
 }
 for (const tab of tabs) {
   tab.addEventListener("click", () => activate(tab));

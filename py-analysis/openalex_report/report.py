@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 from math import fsum
 from pathlib import Path
 from string import Template
@@ -10,10 +11,11 @@ from .cache import ReportCache
 from .emergence import emergence_data
 from .geography import report_geography
 from .periods import last_completed_quarter, period_grid, quarter_number, share_over
+from .report_time import local_time
 
 
 ASSETS = Path(__file__).parent / "report_assets"
-REPORT_PATH = COMPONENT_ROOT / "results" / "report.html"
+REPORT_DIR = COMPONENT_ROOT / "results"
 
 
 def report_data(cache: ReportCache) -> dict:
@@ -76,22 +78,28 @@ def report_data(cache: ReportCache) -> dict:
         "years": list(annual.periods), "annualCs": annual.cs, "annual": annual_categories,
         "quarters": list(quarterly.periods), "quarterlyCs": quarterly.cs, "growth": growth,
         "subfields": subfields,
-        "emergence": {**emergence_data(quarterly, last_quarter),
+        "emergence": {**emergence_data(quarterly, last_quarter, cache.emergence_organizations),
                       "topicNames": {topic_id: name for topic_id, (name, _) in topics.items()}},
         "geography": report_geography(cache.geography, last_quarter - 1),
     }
 
 
-def write_report(cache: ReportCache, destination: Path = REPORT_PATH, *, replace_existing: bool = False) -> Path:
+def write_report(cache: ReportCache, destination: Path | None = None, *, replace_existing: bool = False,
+                 created_at: datetime | None = None) -> Path:
     data = json.dumps(report_data(cache), ensure_ascii=False, separators=(",", ":"), allow_nan=False, sort_keys=True)
     template = Template((ASSETS / "report.html").read_text(encoding="utf-8"))
     html = template.substitute(
         styles=(ASSETS / "report.css").read_text(encoding="utf-8"),
         script="\n".join((ASSETS / name).read_text(encoding="utf-8")
-                         for name in ("chart.js", "report.js", "emergence.js", "geography.js")),
+                         for name in ("chart.js", "report.js", "emergence.js", "validation.js", "geography.js")),
         data=data.replace("<", r"\u003c"),
     )
-    destination = destination.resolve()
+    if destination is None:
+        timestamp = (created_at or local_time()).strftime("%Y-%m-%d_%H-%M-%S")
+        destination = REPORT_DIR.resolve() / f"report-v{cache.state.analysis_data_version}-{timestamp}.html"
+        replace_existing = True
+    else:
+        destination = destination.resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
     temp_path = None
     try:

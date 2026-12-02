@@ -2,13 +2,16 @@ import json
 import os
 import re
 import unittest
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from openalex_report.cache import ReportCache, State
+from openalex_report.periods import quarter_number
 from openalex_report.report import report_data, write_report
+from openalex_report.report_time import local_time
 
 
 def report_fixture():
@@ -64,6 +67,7 @@ class ReportTests(unittest.TestCase):
         year = data["years"][0]
         self.assertEqual([item["id"] for item in year["candidates"]], [20, 22])
         self.assertEqual([item["sustained"] for item in year["candidates"]], [True, False])
+        self.assertEqual([item["id"] for item in year["reference"]], [20, 22])
         self.assertEqual(year["baselineSuccesses"], 1)
         self.assertEqual(data["topicNames"][20], "Тема 20")
 
@@ -73,6 +77,32 @@ class ReportTests(unittest.TestCase):
         data = report_data(cache)["emergence"]
         self.assertIsNone(data["current"])
         self.assertEqual(data["years"], [])
+
+    def test_emergence_ranks_with_organizations_and_shows_returning_topics_separately(self):
+        cache = emergence_fixture()
+        for quarter in range(1, 5):
+            cache.periods.extend([
+                (2020, quarter, "cs", 0, 100_000, 0),
+                (2020, quarter, "topic", 20, 200, 0),
+              (2020, quarter, "topic", 26, 210, 0),
+              (2023, quarter, "topic", 26, 25, 0),
+              (2024, quarter, "topic", 26, 200, 0),
+            ])
+        cutoff = quarter_number(2022, 4)
+        current = quarter_number(2024, 4)
+        cache = replace(cache, emergence_organizations=[
+            (22, cutoff, 1, 6, 90.0, 450.0),
+            (22, current, 1, 6, 90.0, 720.0),
+        ])
+        data = report_data(cache)["emergence"]
+        year = next(item for item in data["years"] if item["year"] == 2022)
+        self.assertEqual([item["id"] for item in year["candidates"]], [22])
+        item, = data["current"]["candidates"]
+        self.assertEqual([item["id"] for item in data["current"]["returning"]], [26])
+        self.assertEqual(item["organizations"]["recentCount"], 6)
+        self.assertTrue(item["organizations"]["comparable"])
+        self.assertEqual(len(item["quarterShares"]), 8)
+        self.assertEqual(item["quarterWeights"], [25] * 4 + [200] * 4)
 
     def test_intervals_and_calendar_are_available_before_browser_filters(self):
         data = report_data(report_fixture())
@@ -116,6 +146,34 @@ class ReportTests(unittest.TestCase):
                     write_report(report_fixture(), destination, replace_existing=True)
             self.assertEqual(destination.read_bytes(), previous)
             self.assertEqual(list(destination.parent.iterdir()), [destination])
+
+    def test_default_export_uses_cached_version_and_creation_time(self):
+        cache = report_fixture()
+        with TemporaryDirectory() as folder, \
+                patch("openalex_report.report.REPORT_DIR", Path(folder)), \
+                patch("openalex_report.report.local_time") as clock:
+            clock.side_effect = [datetime(2026, 12, 1, 23, 45, 18)] * 2 + [datetime(2026, 12, 1, 23, 45, 19)]
+            previous = Path(folder).resolve() / "report-v3-2026-12-01_23-45-18.html"
+            previous.write_text("previous", encoding="utf-8")
+            first = write_report(cache)
+            self.assertEqual(first, previous)
+            self.assertIn("<!doctype html>", first.read_text(encoding="utf-8").lower())
+            self.assertEqual(write_report(cache), first)
+            second = write_report(cache)
+            self.assertEqual(second.name, "report-v3-2026-12-01_23-45-19.html")
+            self.assertEqual(set(first.parent.iterdir()), {first, second})
+
+    def test_host_time_handles_windows_zone_transitions_and_fractional_offset(self):
+        winter = datetime(2026, 1, 5, 3, 30, tzinfo=timezone.utc)
+        summer = datetime(2026, 7, 5, 3, 30, tzinfo=timezone.utc)
+        with patch.dict(os.environ, {"OPENALEX_HOST_TIMEZONE": "Eastern Standard Time",
+                                     "OPENALEX_HOST_UTC_OFFSET": "-0400"}):
+            self.assertEqual(local_time(winter).isoformat(), "2026-01-04T22:30:00-05:00")
+            self.assertEqual(local_time(summer).isoformat(), "2026-07-04T23:30:00-04:00")
+        with patch.dict(os.environ, {"OPENALEX_HOST_TIMEZONE": "Asia/Kathmandu", "OPENALEX_HOST_UTC_OFFSET": ""}):
+            self.assertEqual(local_time(winter).isoformat(), "2026-01-05T09:15:00+05:45")
+        with patch.dict(os.environ, {"OPENALEX_HOST_TIMEZONE": "unknown", "OPENALEX_HOST_UTC_OFFSET": "+0545"}):
+            self.assertEqual(local_time(winter).isoformat(), "2026-01-05T09:15:00+05:45")
 
     @unittest.skipUnless(os.environ.get("OPENALEX_TEST_BROWSER"), "requires Playwright and a browser channel")
     def test_offline_growth_range_expands_to_historic_years(self):

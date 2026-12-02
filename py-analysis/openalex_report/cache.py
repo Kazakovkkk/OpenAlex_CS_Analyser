@@ -11,11 +11,14 @@ from .services import clickhouse_client
 
 
 SESSION_LIMIT = 700  # ClickHouse USER_SESSION_LIMIT_EXCEEDED
+ANALYSIS_PUBLICATION_INCREMENT = 2  # Invalidation and publication each advance the revision.
 CONNECTION_ERRORS = (NetworkError, SocketTimeoutError, EOFError, OSError)
-CACHE_TABLES = ("cache_period", "cache_task3_series", "cache_task3_bursts", "cache_report_topics", "cache_geography")
+CACHE_TABLES = ("cache_period", "cache_task3_series", "cache_task3_bursts", "cache_report_topics",
+                "cache_geography", "cache_emergence_organizations")
 GEOGRAPHY_SCHEMA_QUERIES = (
     "SELECT geography_loaded, country_codes, institution_ids, institution_names FROM works LIMIT 0",
     "SELECT * FROM cache_geography LIMIT 0",
+    "SELECT * FROM cache_emergence_organizations LIMIT 0",
 )
 
 CS_TOPIC_ROWS = (
@@ -29,6 +32,12 @@ STATE_COLUMNS = (
 )
 STATE_SQL = f"SELECT {STATE_COLUMNS} FROM pipeline_state WHERE id = 1 ORDER BY state_revision DESC LIMIT 1"
 STATE_INSERT = f"INSERT INTO pipeline_state ({STATE_COLUMNS}) VALUES"
+ORGANIZATION_CACHE_SQL = """SELECT * FROM cache_emergence_organizations
+WHERE build_revision = (
+    SELECT min(state_revision) FROM pipeline_state
+    WHERE id = 1 AND analysis_data_version = %(version)s
+      AND analysis_completed_at = toDateTime64(%(completed)s, 6, 'UTC')
+)"""
 
 
 class State(NamedTuple):
@@ -55,6 +64,7 @@ class ReportCache:
     bursts: list[tuple]
     topics: list[tuple]
     geography: list[tuple] = field(default_factory=list)
+    emergence_organizations: list[tuple] = field(default_factory=list)
 
 
 class StateChanged(Exception):
@@ -105,16 +115,28 @@ def publish_state(writer: WriterSession, state: State) -> None:
 def read_cached_report(reader: Client, state: State) -> ReportCache | None:
     if state.load_state != "idle" or state.analysis_data_version == 0:
         return None
-    periods, series, bursts, topics = [reader.execute(f"SELECT * FROM {table}") for table in CACHE_TABLES[:-1]]
+    periods, series, bursts, topics = [reader.execute(f"SELECT * FROM {table}") for table in CACHE_TABLES[:4]]
     try:
         geography = reader.execute("SELECT * FROM cache_geography")
     except ServerException as exc:
         if exc.code != 60:  # Old server schema can still provide the existing report sections.
             raise
         geography = []
+    organizations = []
+    if state.analysis_completed_at is not None:
+        try:
+            completed = state.analysis_completed_at
+            if completed.tzinfo is not None:
+                completed = completed.astimezone(timezone.utc)
+            rows = reader.execute(ORGANIZATION_CACHE_SQL, {"version": state.analysis_data_version,
+                                  "completed": completed.strftime("%Y-%m-%d %H:%M:%S.%f")})
+            organizations = [row[1:] for row in rows]
+        except ServerException as exc:
+            if exc.code not in {60, 497}:  # Published packages can predate the organization cache and its grants.
+                raise
     revision = reader.execute("SELECT max(state_revision) FROM pipeline_state WHERE id = 1")[0][0]
     if revision == state.revision:
-        return ReportCache(state, periods, series, bursts, topics, geography)
+        return ReportCache(state, periods, series, bursts, topics, geography, organizations)
     return None
 
 
@@ -208,9 +230,9 @@ def refresh_analysis(
                             for query in GEOGRAPHY_SCHEMA_QUERIES:
                                 writer.execute(query)
                         except ServerException as exc:
-                            if exc.code not in {47, 60}:
+                            if exc.code not in {47, 60, 497}:
                                 raise
-                            raise ValueError("Для пересчёта примените актуальную общую схему ClickHouse.") from exc
+                            raise ValueError("Для пересчёта примените актуальную схему и права ClickHouse.") from exc
                         progress("Сброс готовности предыдущего комплекта…")
                         invalidated = state._replace(revision=state.revision + 1, analysis_data_version=0,
                                                      analysis_snapshot_date=None, analysis_completed_at=None)
@@ -224,7 +246,7 @@ def refresh_analysis(
                         writer.execute("INSERT INTO cache_report_topics "
                                        "SELECT topic_id, display_name, subfield_id, subfield_name " + CS_TOPIC_ROWS)
                         progress("Публикация комплекта…")
-                        published = invalidated._replace(revision=invalidated.revision + 1,
+                        published = invalidated._replace(revision=state.revision + ANALYSIS_PUBLICATION_INCREMENT,
                                                         analysis_data_version=state.data_version,
                                                         analysis_snapshot_date=state.snapshot_date,
                                                         analysis_completed_at=datetime.now(timezone.utc))

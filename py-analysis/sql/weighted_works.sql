@@ -37,7 +37,8 @@ dated_topics AS
 ),
 weighted_works AS
 (
-    SELECT year, quarter, source_id, source_type, fwci, has_fwci,
+    SELECT year, quarter, month_number = 1 AND day_number = 1 AS january_first,
+        source_id, source_type, fwci, has_fwci,
         geography_loaded, country_codes, institution_ids, institution_names,
         arrayFilter(entry -> entry.1 IN (SELECT topic_id FROM cs_topics),
             multiIf(score_sum > 0,
@@ -47,4 +48,14 @@ weighted_works AS
                     primary_topic > 0, [(primary_topic, 1.0)],
                     [])) AS topic_weights
     FROM dated_topics
+),
+works_by_period AS
+(
+    SELECT *, period.1 AS period_quarter, period.2 AS period_weight
+    FROM weighted_works
+    ARRAY JOIN arrayConcat(
+        [(toUInt8(0), 1.0)],
+        multiIf(quarter = 0, [],
+                january_first, arrayMap(q -> (toUInt8(q), 0.25), range(1, 5)),
+                [(quarter, 1.0)])) AS period
 )

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DefaultFullGetThreshold = 16 << 20
+	DefaultFullGetThreshold = 8 << 20
 
 	maxFullGetBytes = 512 << 20
 

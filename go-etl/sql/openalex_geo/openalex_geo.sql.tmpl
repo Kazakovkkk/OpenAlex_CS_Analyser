@@ -117,6 +117,19 @@ CREATE TABLE IF NOT EXISTS openalex_geo.cache_geography
 ENGINE = MergeTree()
 ORDER BY (topic_id, period, kind, code);
 
+CREATE TABLE IF NOT EXISTS openalex_geo.cache_emergence_organizations
+(
+    build_revision UInt64,
+    topic_id UInt32,
+    cutoff UInt32,
+    prior_count UInt64,
+    recent_count UInt64,
+    prior_weight Float64,
+    recent_weight Float64
+)
+ENGINE = MergeTree()
+ORDER BY (build_revision, cutoff, topic_id);
+
 CREATE TABLE IF NOT EXISTS openalex_geo.pipeline_state
 (
     id UInt8,
@@ -184,6 +197,7 @@ GRANT SELECT, INSERT, TRUNCATE ON openalex_geo.cache_task3_series TO pipeline_wr
 GRANT SELECT, INSERT, TRUNCATE ON openalex_geo.cache_task3_bursts TO pipeline_writer_geo;
 GRANT SELECT, INSERT, TRUNCATE ON openalex_geo.cache_report_topics TO pipeline_writer_geo;
 GRANT SELECT, INSERT, TRUNCATE ON openalex_geo.cache_geography TO pipeline_writer_geo;
+GRANT SELECT, INSERT, TRUNCATE ON openalex_geo.cache_emergence_organizations TO pipeline_writer_geo;
 
 ALTER USER pipeline_writer_geo
     IDENTIFIED WITH sha256_password BY '__GO_PIPELINE_WRITER_GEO_PASSWORD__' GRANTS (
@@ -200,7 +214,8 @@ ALTER USER pipeline_writer_geo
         SELECT, INSERT, TRUNCATE ON openalex_geo.cache_task3_series,
         SELECT, INSERT, TRUNCATE ON openalex_geo.cache_task3_bursts,
         SELECT, INSERT, TRUNCATE ON openalex_geo.cache_report_topics,
-        SELECT, INSERT, TRUNCATE ON openalex_geo.cache_geography
+        SELECT, INSERT, TRUNCATE ON openalex_geo.cache_geography,
+        SELECT, INSERT, TRUNCATE ON openalex_geo.cache_emergence_organizations
     );
 
 ALTER USER pipeline_writer_geo SETTINGS PROFILE 'pipeline_geo_single_session';
@@ -215,3 +230,4 @@ GRANT SELECT ON openalex_geo.cache_task3_series TO report_reader_geo;
 GRANT SELECT ON openalex_geo.cache_task3_bursts TO report_reader_geo;
 GRANT SELECT ON openalex_geo.cache_report_topics TO report_reader_geo;
 GRANT SELECT ON openalex_geo.cache_geography TO report_reader_geo;
+GRANT SELECT ON openalex_geo.cache_emergence_organizations TO report_reader_geo;

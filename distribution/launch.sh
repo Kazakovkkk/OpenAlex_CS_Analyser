@@ -150,8 +150,23 @@ if [ -f "$runtime/go-hash" ]; then
 fi
 
 status=0
+host_zone=${TZ:-}
+host_zone=${host_zone#:}
+if [ -z "$host_zone" ]; then
+    host_zone=$(readlink /etc/localtime 2>/dev/null || :)
+    case "$host_zone" in
+        */zoneinfo/*) host_zone=${host_zone#*/zoneinfo/} ;;
+        *) host_zone= ;;
+    esac
+    if [ -z "$host_zone" ] && [ -r /etc/timezone ]; then
+        IFS= read -r host_zone < /etc/timezone || :
+    fi
+fi
+case "$host_zone" in */zoneinfo/*) host_zone=${host_zone#*/zoneinfo/} ;; esac
+host_offset=$(date +%z)
 compose run --rm --no-deps --user "$identity" --env "OPENALEX_MANAGED_GO=$managed_go" \
-    --env "OPENALEX_MANAGED_CLICKHOUSE=$managed_clickhouse" tui || status=$?
+    --env "OPENALEX_MANAGED_CLICKHOUSE=$managed_clickhouse" --env "OPENALEX_HOST_TIMEZONE=$host_zone" \
+    --env "OPENALEX_HOST_UTC_OFFSET=$host_offset" tui || status=$?
 if [ "$status" -eq 20 ]; then
     if [ "$managed_go" -eq 1 ] && ! compose stop go-etl; then
         printf '%s\n' 'Остановку Go не удалось подтвердить. ClickHouse оставлен запущенным.' >&2
